@@ -1,6 +1,7 @@
 // Fusion des cartes de profondeur (TSDF) puis extraction d'un maillage (surface nets).
 // Donne du volume aux meubles. Calcul pur, exécuté dans un worker.
 import { pointInPolygon, distToWalls } from '../../../shared/geometry.js';
+import { ceilingAt } from '../../../shared/ceiling.js';
 
 /** Matrice 3x3 (lignes) caméra → pièce d'un quaternion. */
 export function rot([x, y, z, w]) {
@@ -22,7 +23,7 @@ function dropEdges({ data, w, h }) {
   return out;
 }
 
-export function fuse({ floor, height, depths, photos, maxVoxels = 2.2e6, maxFrames = 90 }) {
+export function fuse({ floor, height, slopes = [], depths, photos, maxVoxels = 2.2e6, maxFrames = 140 }) {
   const xs = floor.map((p) => p[0]), zs = floor.map((p) => p[1]);
   const x0 = Math.min(...xs), z0 = Math.min(...zs), W = Math.max(...xs) - x0, D = Math.max(...zs) - z0;
   const s = Math.max(0.04, Math.cbrt((W * D * height) / maxVoxels));
@@ -96,10 +97,10 @@ export function fuse({ floor, height, depths, photos, maxVoxels = 2.2e6, maxFram
     if (S[o + nx * ny] && T[o + nx * ny] < 0 !== neg) quad(vid[at(i - 1, j - 1, k)], vid[at(i, j - 1, k)], vid[o], vid[at(i - 1, j, k)], !neg);
   }
   // Retrait du sol, du plafond, et des petits morceaux isolés (bruit).
-  const kept = [];
+  const kept = [], room = { floor, height, slopes }, top3 = (n) => ceilingAt(room, [V[n * 3], V[n * 3 + 2]]) - (slopes.length ? 0.12 : 0.08);
   for (let t = 0; t < tris.length; t += 3) {
     const y = (V[tris[t] * 3 + 1] + V[tris[t + 1] * 3 + 1] + V[tris[t + 2] * 3 + 1]) / 3;
-    if (y > 0.07 && y < height - 0.08) kept.push(tris[t], tris[t + 1], tris[t + 2]);
+    if (y > 0.07 && y < top3(tris[t])) kept.push(tris[t], tris[t + 1], tris[t + 2]);
   }
   tris = kept;
   const parent = Int32Array.from({ length: V.length / 3 }, (_, i) => i);

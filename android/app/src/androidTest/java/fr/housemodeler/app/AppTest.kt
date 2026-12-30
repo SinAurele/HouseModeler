@@ -93,7 +93,7 @@ class AppTest {
             drive(0.75, 0.0, 0.5, 0.0, p); press(s, "Marquer"); shot("ar-2-coins")
             drive(0.75, 0.0, -0.5, 0.0, p); press(s, "Marquer")
             drive(-0.75, 0.0, -0.5, 0.0, p); press(s, "Marquer"); press(s, "Terminer le tour")
-            assertEquals("OPENINGS", step(s)); press(s, "Passer"); assertEquals("PHOTOS", step(s))
+            assertEquals("OPENINGS", step(s)); press(s, "Passer aux photos"); assertEquals("PHOTOS", step(s))
             drive(0.0, 0.0, -0.5, 0.0, p); drive(0.0, 0.0, -0.5, 0.0, 0.0); shot("ar-3-photos") // la première photo part seule
             for (yaw in listOf(27.0, 54.0, 81.0, 108.0, 81.0, 40.0, 0.0, -27.0, -54.0, -81.0)) drive(0.0, 0.0, -0.5, yaw, 0.0)
             var auto = 0; s.onActivity { auto = it.photoCount }; println("AR : photos automatiques = $auto")

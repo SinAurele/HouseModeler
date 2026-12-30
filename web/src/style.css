@@ -28,6 +28,7 @@ dialog{border:0;border-radius:18px;padding:1.2rem;max-width:min(440px,calc(100vw
 .toast{position:fixed;left:50%;bottom:calc(1.2rem + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#fff;padding:.7rem 1.1rem;border-radius:12px;z-index:50;max-width:calc(100vw - 2rem);box-shadow:0 6px 24px #0005}.toast.bad{background:var(--bad)}
 .plan{width:100%;height:min(56vh,480px);background:#fff;border:1px solid var(--line);border-radius:var(--r);touch-action:none;display:block}
 .plan .room{fill:#e7eef5;stroke:var(--ink);cursor:grab}.plan .room.sel{fill:#ffe6d3;stroke:var(--accent)}.plan .ghost{fill:none;stroke:#c3ccd6}
+.plan .slope{fill:none;stroke:var(--ink2);pointer-events:none}.plan.mini{height:180px}
 .plan .open{stroke:#fff}.plan .open.window{stroke:#6db3e8}
 .plan text{fill:var(--ink);text-anchor:middle;dominant-baseline:middle;pointer-events:none;font-weight:600}.plan text.dim{fill:var(--ink2);font-weight:400}
 .bad-text{color:var(--bad)}.ok-text{color:var(--ok)}

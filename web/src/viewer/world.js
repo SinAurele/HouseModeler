@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { dist, applyT } from '../../../shared/geometry.js';
 import { levelElevation } from '../../../shared/model.js';
+import { ceilingAt, ceilingPieces, wallTop } from '../../../shared/ceiling.js';
 
 const quadVert = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const fullscreen = () => {
@@ -58,25 +59,42 @@ export function photoCamera(f) {
 
 /** Surfaces planes de la pièce : repère (O, U, V) tel que U×V pointe vers l'intérieur. */
 export function surfaces(room) {
-  const { floor, height: h } = room, xs = floor.map((p) => p[0]), zs = floor.map((p) => p[1]);
+  const { floor } = room, xs = floor.map((p) => p[0]), zs = floor.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), v3 = (x, y, z) => new THREE.Vector3(x, y, z);
   const out = [
     { kind: 'floor', O: v3(x0, 0, z1), u: v3(1, 0, 0), v: v3(0, 0, -1), w: x1 - x0, h: z1 - z0, outline: floor.map(([x, z]) => [x - x0, z1 - z]), holes: [] },
-    { kind: 'ceiling', O: v3(x0, h, z0), u: v3(1, 0, 0), v: v3(0, 0, 1), w: x1 - x0, h: z1 - z0, outline: floor.map(([x, z]) => [x - x0, z - z0]), holes: [] },
   ];
+  // Plafond : une surface par facette, chacune avec son repère (horizontal le long du mur, puis dans le sens de la montée).
+  for (const { poly, plane: [px, pz, p0] } of ceilingPieces(room)) {
+    const g = Math.hypot(px, pz), nx = g > 1e-6 ? px / g : 0, nz = g > 1e-6 ? pz / g : 1, k = Math.hypot(1, g);
+    const st = poly.map(([x, z]) => [x * nz - z * nx, (x * nx + z * nz) * k]), s0 = Math.min(...st.map((q) => q[0])), t0 = Math.min(...st.map((q) => q[1]));
+    const ox = s0 * nz + (t0 / k) * nx, oz = -s0 * nx + (t0 / k) * nz;
+    out.push({ kind: 'ceiling', O: v3(ox, px * ox + pz * oz + p0, oz), u: v3(nz, 0, -nx), v: v3(nx / k, g / k, nz / k), w: Math.max(...st.map((q) => q[0])) - s0, h: Math.max(...st.map((q) => q[1])) - t0, outline: st.map(([s, t]) => [s - s0, t - t0]), holes: [] });
+  }
   floor.forEach((a, i) => {
     const b = floor[(i + 1) % floor.length], L = dist(a, b);
     if (L < 0.01) return;
+    const top = wallTop(room, i), h = Math.max(...top.map((p) => p[1]));
+    if (h < 0.02) return;
+    const topAt = (u) => { const n = Math.max(1, top.findIndex((p) => p[0] >= u)), [p, q] = [top[n - 1], top[n]]; return p[1] + ((q[1] - p[1]) * (u - p[0])) / (q[0] - p[0]); };
     const holes = room.openings.filter((o) => o.wall === i && o.kind !== 'window').map((o) => {
-      const l = Math.max(0.01, o.offset), r = Math.min(L - 0.01, o.offset + o.width), t = Math.min(h - 0.01, o.bottom + o.height);
-      return r - l > 0.05 ? [[l, 0], [r, 0], [r, t], [l, t]] : null;
+      const l = Math.max(0.01, o.offset), r = Math.min(L - 0.01, o.offset + o.width), t = Math.min(topAt(l) - 0.01, topAt(Math.max(l, r)) - 0.01, o.bottom + o.height);
+      return r - l > 0.05 && t > 0.05 ? [[l, 0], [r, 0], [r, t], [l, t]] : null;
     }).filter(Boolean);
-    out.push({ kind: 'wall', wall: i, O: v3(a[0], 0, a[1]), u: v3((b[0] - a[0]) / L, 0, (b[1] - a[1]) / L), v: v3(0, 1, 0), w: L, h, outline: null, holes });
+    out.push({ kind: 'wall', wall: i, O: v3(a[0], 0, a[1]), u: v3((b[0] - a[0]) / L, 0, (b[1] - a[1]) / L), v: v3(0, 1, 0), w: L, h, outline: null, top, holes });
   });
   return out;
 }
 
-function surfaceGeometry(s) {
+/** Arêtes de la pièce : bas et angles des murs, contour de chaque pan de plafond. */
+export function roomEdges(room) {
+  const { floor } = room, out = [];
+  floor.forEach(([x, z], i) => { const [a, b] = floor[(i + 1) % floor.length]; out.push([[x, 0, z], [a, 0, b]], [[x, 0, z], [x, ceilingAt(room, [x, z]), z]]); });
+  for (const { poly, plane: k } of ceilingPieces(room)) { const P = poly.map(([x, z]) => [x, k[0] * x + k[1] * z + k[2], z]); P.forEach((p, i) => out.push([p, P[(i + 1) % P.length]])); }
+  return out;
+}
+
+export function surfaceGeometry(s) {
   // Une porte descend jusqu'au sol : elle fait partie du contour du mur plutôt que d'un trou.
   let pts = s.outline;
   if (!pts) {
@@ -86,7 +104,8 @@ function surfaceGeometry(s) {
       if (o[0][0] <= last) continue;
       pts.push(o[0], o[3], o[2], o[1]); last = o[1][0];
     }
-    pts.push([s.w, 0], [s.w, s.h], [0, s.h]);
+    pts.push([s.w, 0], ...s.top.slice().reverse());
+    pts = pts.filter((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; });
   }
   const g = new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))));
   const p = g.attributes.position, uv = g.attributes.uv, q = new THREE.Vector3();
@@ -135,14 +154,14 @@ export async function buildRoom(renderer, room, getFile, { density = 256, progre
   const recent = furniture ? room.depths.filter((d) => d.rank === top) : [];
   if (recent.length) {
     progress(0, 'Reconstruction des volumes');
-    const step = Math.max(1, recent.length / 90), picked = [];
+    const step = Math.max(1, recent.length / 140), picked = [];
     for (let i = 0; i < recent.length; i += step) picked.push(recent[Math.floor(i)]);
     const depths = (await Promise.all(picked.map(async (d) => {
       const b = await get(d.id), buf = b && await b.arrayBuffer();
       return buf?.byteLength === d.w * d.h * 2 ? { ...d, data: new Uint16Array(buf) } : null;
     }))).filter(Boolean);
     try {
-      const m = depths.length && await runFusion({ floor: room.floor, height: room.height, depths, photos: room.photos });
+      const m = depths.length && await runFusion({ floor: room.floor, height: room.height, slopes: room.slopes, depths, photos: room.photos });
       if (m && m.position.length) {
         const g = own(new THREE.BufferGeometry());
         g.setAttribute('position', new THREE.BufferAttribute(m.position, 3));
@@ -217,8 +236,7 @@ export async function buildRoom(renderer, room, getFile, { density = 256, progre
   mat.dispose(); res.dispose(); zMat.dispose(); zTarget.dispose(); fs.mesh.geometry.dispose(); occ.children[0]?.geometry.dispose();
 
   // Arêtes, utiles dans la vue maquette.
-  const line = [], h = room.height;
-  room.floor.forEach(([x, z], i) => { const [a, b] = room.floor[(i + 1) % room.floor.length]; line.push(x, 0, z, a, 0, b, x, h, z, a, h, b, x, 0, z, x, h, z); });
+  const line = roomEdges(room).flat(2);
   const lg = own(new THREE.BufferGeometry()); lg.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
   const edges = new THREE.LineSegments(lg, own(new THREE.LineBasicMaterial({ color: 0x1d3a5f })));
   edges.userData.kind = 'edges'; group.add(edges); group.userData.edges = edges;

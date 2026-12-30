@@ -27,9 +27,11 @@ Le terminal affiche les adresses à utiliser :
 
 | Appareil | Adresse |
 |---|---|
-| Ce PC | `http://localhost:8080` |
-| Application Android (même Wi-Fi), dans « Mon compte » | `http://<ip du PC>:8080` |
+| Ce PC | `http://localhost:8420` |
+| Application Android (même Wi-Fi), dans « Mon compte » | `http://<ip du PC>:8420` |
 | Casque VR ou iPhone (même Wi-Fi) | `https://<ip du PC>:8443` |
+
+Si un port est occupé, le suivant est utilisé : fiez-vous à l'adresse affichée. Pour arrêter le site, faites Ctrl+C dans le terminal.
 
 Pour le casque et l'iPhone, le certificat est un certificat de test : le navigateur affiche un avertissement à accepter. Au premier lancement, autorisez Node.js dans le pare-feu Windows pour les réseaux privés.
 
@@ -37,8 +39,8 @@ Pour le casque et l'iPhone, le certificat est un certificat de test : le navigat
 
 1. **Sol** : l'application le détecte pendant que vous balayez la pièce.
 2. **Coins** : visez chaque angle et touchez « Marquer ». Si un meuble cache l'angle, visez-le au plafond.
-3. **Portes et fenêtres** : facultatif, deux angles opposés suffisent.
-4. **Photos** : placez-vous sur le cercle bleu proposé, puis amenez le viseur sur les points orange. La photo part toute seule.
+3. **Portes, fenêtres, toit** : facultatif. Une ouverture se trace entre deux angles opposés. Sous toiture, « Toit en pente » demande le pied de la pente, puis l'endroit où elle s'arrête, visé sur un mur voisin.
+4. **Photos** : placez-vous sur le cercle bleu proposé, puis amenez le viseur sur les points orange. La photo part toute seule. Passez ensuite en « Photos libres » : déplacez-vous autour des meubles et visez les poutres, l'application photographie chaque nouvelle vue.
 
 « Pièce suivante » enchaîne sans perdre la position : les pièces se placent seules sur le plan. Une pièce existante peut recevoir des vues supplémentaires ou être mise à jour après un changement de meubles.
 
@@ -78,7 +80,8 @@ Voir [docs/deploiement.md](docs/deploiement.md). Sécurité et données personne
 
 - **Version d'essai** : le relevé en réalité augmentée n'a pas encore été vérifié du début à la fin sur un vrai téléphone, ni la visite VR sur un vrai casque.
 - Pas d'application iPhone native : l'iPhone passe par le site, en mode capteurs.
-- Les murs sont verticaux et le plafond plat : pas de sous-pente ni d'escalier.
+- Les murs sont verticaux et les pentes de toit planes : pas de lucarne, de voûte ni d'escalier. Une fenêtre de toit apparaît sur les photos, sans être mesurée comme une ouverture.
+- En mode capteurs (sans ARCore), les meubles et les poutres n'ont pas de volume.
 - Les volumes de meubles sont approximatifs ; les surfaces brillantes ou transparentes se reconstruisent mal.
 - Pas de floutage automatique des visages.
 - Pas d'e-mail de réinitialisation du mot de passe : l'administrateur s'en charge en ligne de commande.

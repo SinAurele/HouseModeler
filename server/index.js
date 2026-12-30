@@ -10,9 +10,19 @@ if (cfg.production && !/^https:\/\//.test(cfg.publicOrigin)) {
   process.exit(1);
 }
 const apps = [];
-const http = await buildApp(cfg);
-await http.listen({ host: cfg.host, port: cfg.port });
-apps.push(http);
+/** Démarre un serveur ; hors production, passe au port suivant si celui-ci est occupé. */
+async function start(port, movable, options) {
+  for (let p = port; ; p++) {
+    const app = await buildApp(cfg, options);
+    try { await app.listen({ host: cfg.host, port: p }); apps.push(app); return p; } catch (e) {
+      await app.close();
+      if (e.code !== 'EADDRINUSE') throw e;
+      if (!movable || p >= port + 20) { console.error(`Le port ${p} est déjà utilisé par un autre programme.`); process.exit(1); }
+      console.log(`Port ${p} occupé, essai du suivant.`);
+    }
+  }
+}
+cfg.port = await start(cfg.port, !cfg.production && !cfg.fixedPort);
 
 const addresses = Object.values(os.networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address);
 if (!cfg.production) {
@@ -28,12 +38,10 @@ if (!cfg.production) {
     fs.writeFileSync(key, c.private, { mode: 0o600 });
     fs.writeFileSync(crt, c.cert);
   }
-  const https = await buildApp(cfg, { https: { key: fs.readFileSync(key), cert: fs.readFileSync(crt) } });
-  await https.listen({ host: cfg.host, port: cfg.httpsPort });
-  apps.push(https);
+  cfg.httpsPort = await start(cfg.httpsPort, !process.env.HTTPS_PORT, { https: { key: fs.readFileSync(key), cert: fs.readFileSync(crt) } });
   console.log(`\n  HouseModeler est prêt.\n\n  Sur ce PC              http://localhost:${cfg.port}`);
   for (const a of addresses) console.log(`  Application Android    http://${a}:${cfg.port}\n  Casque VR / iPhone     https://${a}:${cfg.httpsPort}  (certificat de test : accepter l'avertissement)`);
-  console.log('');
+  console.log('\n  Pour arrêter : Ctrl+C dans cette fenêtre.\n');
 } else console.log(`HouseModeler écoute sur le port ${cfg.port} pour ${cfg.publicOrigin}`);
 
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, async () => { await Promise.all(apps.map((a) => a.close())); process.exit(0); });

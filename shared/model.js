@@ -38,7 +38,9 @@ export function validateRoom(r) {
     kind: ['door', 'window', 'passage'].includes(o.kind) ? o.kind : 'door',
     offset: num(o.offset, -0.5, 200, 'ouverture'), width: num(o.width, 0.05, 100, 'ouverture'),
     bottom: num(o.bottom, 0, 30, 'ouverture'), height: num(o.height, 0.05, 30, 'ouverture'),
-  })));
+  })), list(r.slopes ?? [], 16, 'pentes').map((s) => ({
+    wall: Math.floor(num(s?.wall, 0, floor.length - 1, 'mur')), low: num(s.low, 0, 30, 'pente'), run: num(s.run, 0.05, 200, 'pente'),
+  })).filter((s, i, l) => s.low < height && l.findIndex((q) => q.wall === s.wall) === i));
   const pl = r.placement ?? {};
   return {
     id: id(r.id, 'pièce'),
@@ -48,7 +50,7 @@ export function validateRoom(r) {
     calibrated: !!r.calibrated,
     level: Math.floor(num(r.level ?? 0, -10, 100, 'étage')),
     placement: { x: num(pl.x ?? 0, -2000, 2000, 'x'), z: num(pl.z ?? 0, -2000, 2000, 'z'), rot: num(pl.rot ?? 0, -1000, 1000, 'rotation') },
-    floor: c.floor, height, openings: c.openings,
+    floor: c.floor, height, openings: c.openings, slopes: c.slopes,
     captures: list(r.captures ?? [], 200, 'prises').map((k) => ({ id: id(k?.id, 'prise de vue'), at: num(k.at, 0, 1e14, 'date') })),
     photos: list(r.photos ?? [], 600, 'photos').map(view),
     depths: list(r.depths ?? [], 1500, 'profondeurs').map((d) => ({ ...view(d), scale: num(d.scale ?? 1, 0.01, 100, 'échelle') })),
@@ -96,7 +98,7 @@ export function levelElevation(rooms, level) {
 
 /**
  * Intègre au projet le résultat brut d'une capture.
- * capture = { method, setId, at, replace, rooms: [{ roomId?, name?, floor, height, openings, photos, depths }] }
+ * capture = { method, setId, at, replace, rooms: [{ roomId?, name?, floor, height, openings, slopes?, photos, depths }] }
  * Pièce nouvelle : coordonnées dans le repère de la session. Pièce existante : coordonnées déjà dans son repère.
  */
 export function applyCapture(project, capture, { square = true } = {}) {
@@ -122,7 +124,7 @@ export function applyCapture(project, capture, { square = true } = {}) {
       continue;
     }
     if (c.floor.length < 3 || area(c.floor) < 0.3 || !isSimple(c.floor)) fail('Le contour de la pièce est incorrect : reprenez les coins dans l’ordre, en faisant le tour de la pièce.');
-    const base = canonical(c.floor, c.openings ?? []);
+    const base = canonical(c.floor, c.openings ?? [], c.slopes ?? []);
     const floor = square ? squareUp(base.floor) : base.floor;
     // Les ouvertures restent dans leur mur après redressement.
     const openings = base.openings.map((o) => {
@@ -138,7 +140,7 @@ export function applyCapture(project, capture, { square = true } = {}) {
       session = Number.isFinite(right) ? { x: right + 0.6 - left, z: -m[1], rot: 0 } : { x: -m[0], z: -m[1], rot: 0 };
     }
     const room = validateRoom({
-      ...local, openings, id: newId(), name: c.name || `Pièce ${rooms.length + 1}`, updatedAt: now, method: capture.method,
+      ...local, openings, slopes: base.slopes, id: newId(), name: c.name || `Pièce ${rooms.length + 1}`, updatedAt: now, method: capture.method,
       height: c.height, level: 0, placement: composeT(session, { x: m[0], z: m[1], rot: 0 }),
       captures: [{ id: capture.setId, at: capture.at }],
       photos: local.photos.map((f) => stamp(f, 0)), depths: local.depths.map((f) => stamp(f, 0)),

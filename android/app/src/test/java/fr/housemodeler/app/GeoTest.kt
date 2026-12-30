@@ -19,6 +19,17 @@ class GeoTest {
         assertEquals(0.9, o.width, 1e-9); assertEquals(2.0, o.height, 1e-9)
         assertNull(Geo.rayToY(eye, doubleArrayOf(0.0, 1.0, 0.0), 0.0))
     }
+    /** Mêmes valeurs que test/ceiling.test.js. */
+    @Test fun pentes() {
+        fun hit(x: Double, y: Double, z: Double) = Geo.rayToWall(eye, aim(x, y, z), rect)!!
+        val a = Geo.addSlope(rect, 1.02, emptyList(), hit(2.0, 1.0, 0.0), hit(4.0, 2.5, 1.5))!!
+        assertEquals(2.5, a.first, 1e-9); assertEquals(1.0, a.second[0].low, 1e-9); assertEquals(1.5, a.second[0].run, 1e-9)
+        val b = Geo.addSlope(rect, a.first, a.second, hit(2.0, 1.0, 3.0), hit(0.0, 2.5, 1.5))!!
+        assertEquals(1.75, Geo.ceilingAt(rect, b.first, b.second, P2(2.0, 2.25)), 1e-9); assertEquals(1.0, Geo.ceilingAt(rect, b.first, b.second, P2(1.0, 0.0)), 1e-9)
+        val c = Geo.addSlope(rect, 2.0, listOf(Slope(0, 1.0, 1.0)), hit(2.0, 1.0, 3.0), hit(0.0, 2.5, 1.5))!!
+        assertEquals(1.0, (c.first - 1) / c.second[0].run, 1e-9)
+        assertNull(Geo.addSlope(rect, 2.5, emptyList(), hit(2.0, 1.0, 0.0), hit(3.0, 2.0, 0.0)))
+    }
     @Test fun reperage() {
         val t = Placement(1.2, -3.0, 2.1); val f = Geo.align(rect[0], rect[1], t.apply(rect[0]), t.apply(rect[1]))
         assertTrue(f.apply(rect[2]).dist(t.apply(rect[2])) < 1e-9)
@@ -33,6 +44,10 @@ class GeoTest {
         assertTrue(Geo.targets(38.0, 65.0, 10.0).size in 20..45)
         assertFalse(Geo.isSimple(listOf(rect[0], rect[2], rect[1], rect[3])))
         assertTrue(Geo.signedArea(Geo.canonical(rect.reversed())) > 0)
+    }
+    @Test fun versions() {
+        assertTrue(Updater.newer("v0.2.0", "0.1.0")); assertTrue(Updater.newer("v0.10.0", "0.9.3")); assertTrue(Updater.newer("v1.0", "0.9.9"))
+        assertFalse(Updater.newer("v0.1.0", "0.1.0")); assertFalse(Updater.newer("v0.1", "0.1.0")); assertFalse(Updater.newer("v0.1.9", "0.2.0"))
     }
     @Test fun adresseServeur() {
         assertEquals("http://192.168.1.10:8080", Net.checkServer("http://192.168.1.10:8080/"))

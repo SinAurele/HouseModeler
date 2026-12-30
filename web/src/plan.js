@@ -1,6 +1,7 @@
 // Plan 2D interactif : cotes, déplacement et rotation des pièces, accrochage automatique.
 import { h, meters, sqm } from './ui.js';
 import { applyT, area, centroid, dist, snapPlacement, pointInPolygon } from '../../shared/geometry.js';
+import { ceilingPieces } from '../../shared/ceiling.js';
 
 export function planView({ rooms, level = 0, selected = null, editable = false, onSelect = () => {}, onMove = () => {} }) {
   const svg = h('svg', { class: 'plan', role: 'img', 'aria-label': 'Plan des pièces' });
@@ -20,6 +21,7 @@ export function planView({ rooms, level = 0, selected = null, editable = false, 
       const pl = drag?.id === r.id ? drag.placement : r.placement, P = pts(r, pl), sel = r.id === selected;
       const poly = h('polygon', { class: `room ${sel ? 'sel' : ''}`, points: P.join(' '), 'stroke-width': unit * 0.9, 'data-id': r.id });
       const g = h('g', {}, poly);
+      for (const p of r.slopes?.length ? ceilingPieces(r) : []) g.append(h('polygon', { class: 'slope', points: p.poly.map((q) => applyT(pl, q)).join(' '), 'stroke-width': unit * 0.3, 'stroke-dasharray': `${unit} ${unit}` }));
       for (const o of r.openings) {
         const a = P[o.wall], b = P[(o.wall + 1) % P.length], L = dist(a, b), at = (u) => [a[0] + ((b[0] - a[0]) * u) / L, a[1] + ((b[1] - a[1]) * u) / L];
         const [s, e] = [at(o.offset), at(o.offset + o.width)];

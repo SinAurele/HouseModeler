@@ -4,7 +4,9 @@ export const loadConfig = (over = {}) => ({
   dataDir: path.resolve(env.DATA_DIR || 'data'),
   webDir: path.resolve('dist'),
   host: env.HOST || '0.0.0.0',
-  port: int(env.PORT, 8080),
+  // 8080 est souvent pris par d'autres projets ; sans PORT imposé, le premier port libre à partir de 8420 est utilisé.
+  port: int(env.PORT, 8420),
+  fixedPort: !!env.PORT,
   httpsPort: int(env.HTTPS_PORT, 8443), // HTTPS auto-signé, uniquement hors production
   production: env.NODE_ENV === 'production',
   // En production : origine publique exacte, ex. https://visite.exemple.fr

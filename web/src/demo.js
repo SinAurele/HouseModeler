@@ -2,11 +2,13 @@
 // que l'application, puis traitées par la chaîne réelle. Sert aussi de test de bout en bout.
 import * as THREE from 'three';
 import { photoTargets, suggestStations, centroid } from '../../shared/geometry.js';
+import { surfaces, surfaceGeometry } from './viewer/world.js';
 import { newId } from '../../shared/model.js';
 
 export const DEMO = [
   { name: 'Salon', height: 2.5, floor: [[0, 0], [5, 0], [5, 4], [0, 4]], openings: [{ wall: 1, kind: 'door', offset: 1.4, width: 0.9, bottom: 0, height: 2.05 }, { wall: 0, kind: 'window', offset: 1.7, width: 1.6, bottom: 0.9, height: 1.2 }] },
   { name: 'Chambre', height: 2.5, floor: [[5.1, 0], [8.6, 0], [8.6, 3.2], [5.1, 3.2]], openings: [{ wall: 3, kind: 'door', offset: 0.9, width: 0.9, bottom: 0, height: 2.05 }] },
+  { name: 'Combles', height: 2.6, floor: [[8.7, 0], [12.7, 0], [12.7, 3.6], [8.7, 3.6]], openings: [], slopes: [{ wall: 0, low: 1, run: 1.8 }, { wall: 2, low: 1, run: 1.8 }] },
 ];
 
 const paint = (w, h, fn) => { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
@@ -19,7 +21,7 @@ function scene() {
   const paper = paint(512, 512, (x, w, h) => { x.fillStyle = '#dfe8e0'; x.fillRect(0, 0, w, h); x.fillStyle = '#b9cdbd'; for (let i = 0; i < 64; i++) { x.beginPath(); x.arc((i % 8) * 64 + (((i >> 3) % 2) * 32), (i >> 3) * 64 + 20, 7, 0, 7); x.fill(); } });
   const art = (hue) => paint(256, 192, (x, w, h) => { x.fillStyle = `hsl(${hue} 60% 85%)`; x.fillRect(0, 0, w, h); for (let i = 0; i < 9; i++) { x.fillStyle = `hsl(${hue + i * 37} 65% ${35 + i * 5}%)`; x.beginPath(); x.arc((i * 83) % w, (i * 57) % h, 18 + i * 4, 0, 7); x.fill(); } });
   const box = (x, y, z, w, h, d, m) => { const k = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof m === 'number' ? lam({ color: m }) : m); k.position.set(x, y + h / 2, z); s.add(k); return k; };
-  DEMO.forEach((r, n) => {
+  DEMO.filter((r) => !r.slopes).forEach((r, n) => {
     const [x0, z0] = r.floor[0], [x1, z1] = r.floor[2], W = x1 - x0, D = z1 - z0, H = r.height;
     const f = wood(n); f.wrapS = f.wrapT = THREE.RepeatWrapping; f.repeat.set(W / 2.5, D / 2.5);
     const flat = (w, h, m, p, rx, ry) => { const k = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); k.position.set(...p); k.rotation.set(rx, ry, 0); s.add(k); };
@@ -43,6 +45,9 @@ function scene() {
   // Chambre : lit, armoire
   box(7.8, 0, 1.6, 1.5, 0.3, 1.7, 0x7a5535); box(7.8, 0.3, 1.6, 1.45, 0.2, 1.62, 0xf4f1ea); box(7.65, 0.5, 1.6, 1.1, 0.05, 1.66, 0xc96f4a); box(8.35, 0.5, 1.6, 0.3, 0.12, 1.3, 0xffffff); box(8.55, 0, 1.6, 0.06, 1.0, 1.7, 0x5f4128);
   box(6.1, 0, 2.93, 1.4, 2.0, 0.5, 0xd9d3c5); box(6.1, 0.05, 2.675, 0.015, 1.9, 0.015, 0x444444); pic(6.9, 1.6, 0.012, 0, 0.8, 0.6, 280);
+  // Combles : deux pans de toit, une poutre, un coffre
+  surfaces(DEMO.find((r) => r.slopes)).forEach((f, i) => { const g = surfaceGeometry(f), m = f.kind === 'floor' ? wood(0) : null; g.computeVertexNormals(); s.add(new THREE.Mesh(g, m ? lam({ map: m }) : lam({ color: f.kind === 'ceiling' ? [0xf4efe4, 0xe6ddc9][i % 2] : 0xe9dcc8 }))); });
+  box(10.7, 1.95, 1.8, 3.98, 0.2, 0.2, 0x7a5535); box(11.9, 0, 1.8, 0.7, 0.55, 1.1, 0x3f7f6d); pic(8.712, 1.3, 1.8, Math.PI / 2, 0.7, 0.5, 150);
   return s;
 }
 
@@ -74,6 +79,15 @@ export async function demoCapture(progress = () => {}) {
       progress(++n / total);
     }
     for (const q of room.floor) for (let yaw = 0; yaw < 360; yaw += 60) { aim([c[0] + (q[0] - c[0]) * 0.55, 1.5, c[1] + (q[1] - c[1]) * 0.55], { yaw, pitch: -20 }); depth(depths); }
+    // Combles : « photos libres » depuis plusieurs endroits, tournées vers le centre et la poutre.
+    if (room.slopes) for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4, p = [c[0] + Math.sin(a) * 1.3, 1.45, c[1] + Math.cos(a) * 0.95];
+      for (const pitch of [-15, 25]) {
+        aim(p, { yaw: (a * 180) / Math.PI, pitch }); r.render(s, cam);
+        const blob = await new Promise((ok) => r.domElement.toBlob(ok, 'image/jpeg', 0.88)), e = pose(W, H);
+        photos.push(e); files.push({ id: e.id, blob }); depth(depths);
+      }
+    }
     rooms.push({ ...structuredClone(room), photos, depths });
   }
   zt.dispose(); r.dispose(); r.forceContextLoss();

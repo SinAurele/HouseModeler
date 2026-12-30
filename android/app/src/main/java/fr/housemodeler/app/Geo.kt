@@ -16,6 +16,9 @@ data class Placement(val x: Double = 0.0, val z: Double = 0.0, val rot: Double =
 data class WallHit(val t: Double, val wall: Int, val u: Double, val v: Double)
 data class Opening(val wall: Int, val kind: String, val offset: Double, val width: Double, val bottom: Double, val height: Double)
 
+/** Pan de toit : plafond à [low] m au pied du mur [wall], montant jusqu'à la hauteur de la pièce à [run] m de ce mur. */
+data class Slope(val wall: Int, val low: Double, val run: Double)
+
 /** Portage des fonctions de shared/geometry.js nécessaires pendant la capture. Vérifié par GeoTest. */
 object Geo {
     fun signedArea(p: List<P2>) = p.indices.sumOf { i -> val a = p[i]; val b = p[(i + 1) % p.size]; a.x * b.z - b.x * a.z } / 2
@@ -46,6 +49,18 @@ object Geo {
     fun align(a: P2, b: P2, A: P2, B: P2): Placement {
         val r = heading(A, B) - heading(a, b); val m = Placement(rot = r).apply(P2((a.x + b.x) / 2, (a.z + b.z) / 2))
         return Placement((A.x + B.x) / 2 - m.x, (A.z + B.z) / 2 - m.z, r)
+    }
+    fun along(p: List<P2>, wall: Int, u: Double): P2 { val a = p[wall]; val b = p[(wall + 1) % p.size]; val l = a.dist(b); return P2(a.x + (b.x - a.x) * u / l, a.z + (b.z - a.z) * u / l) }
+    fun wallDistance(p: List<P2>, wall: Int, q: P2): Double { val a = p[wall]; val b = p[(wall + 1) % p.size]; return ((q.x - a.x) * -(b.z - a.z) + (q.z - a.z) * (b.x - a.x)) / a.dist(b) }
+    fun ceilingAt(p: List<P2>, height: Double, slopes: List<Slope>, q: P2) = slopes.filter { it.low < height - 0.01 }.fold(height) { h, s -> min(h, max(s.low, s.low + (height - s.low) * wallDistance(p, s.wall, q) / s.run)) }
+    /** Même calcul que addSlope (shared/ceiling.js) : pied de la pente, puis son sommet vu sur un autre mur. */
+    fun addSlope(p: List<P2>, height: Double, slopes: List<Slope>, foot: WallHit, top: WallHit): Pair<Double, List<Slope>>? {
+        if (foot.wall == top.wall) return null
+        val d = wallDistance(p, foot.wall, along(p, top.wall, top.u)); val low = max(0.0, foot.v)
+        if (d < 0.15 || top.v - low < 0.15 || top.v > 15) return null
+        val others = slopes.filter { it.wall != foot.wall }
+        val h = if (abs(top.v - height) < 0.1 || (others.isNotEmpty() && top.v < height)) height else top.v
+        return h to others.filter { it.low < min(h, height) - 0.01 }.map { it.copy(run = it.run * (h - it.low) / (height - it.low)) } + Slope(foot.wall, low, d * (h - low) / (top.v - low))
     }
     fun rayToY(o: DoubleArray, d: DoubleArray, y: Double): P2? { val t = (y - o[1]) / d[1]; return if (t.isFinite() && t > 0 && t < 40) P2(o[0] + d[0] * t, o[2] + d[2] * t) else null }
     fun rayHeightAt(o: DoubleArray, d: DoubleArray, c: P2): Double? {

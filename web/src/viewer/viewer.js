@@ -1,7 +1,7 @@
 // Visionneuse : maquette, visite à la première personne, mesures et réalité virtuelle.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildRoom, placeRoom, viewpoints, worldPoint, exportGlb, photoCamera } from './world.js';
+import { buildRoom, placeRoom, viewpoints, worldPoint, exportGlb, photoCamera, roomEdges } from './world.js';
 import { applyT, pointInPolygon, distToSegment, centroid } from '../../../shared/geometry.js';
 import { levelElevation } from '../../../shared/model.js';
 import { meters } from '../ui.js';
@@ -127,14 +127,11 @@ export class Viewer {
   clearMeasures() { this.picks = []; this.marks.forEach((m) => m.tag.remove()); this.marks = []; this.overlay.children.slice().forEach((c) => { this.overlay.remove(c); c.geometry?.dispose(); c.material?.dispose(); }); this.onMeasure(null); }
   /** Rapproche le point visé d'un coin ou d'une arête de la pièce à moins de 12 cm. */
   snap(h) {
-    const { room } = h.group.userData, p = h.group.worldToLocal(h.point.clone()), H = room.height;
+    const { room } = h.group.userData, p = h.group.worldToLocal(h.point.clone()), edges = roomEdges(room).map((s) => new THREE.Line3(...s.map((q) => new THREE.Vector3(...q))));
     let best = null;
     const test = (q, r) => { const d = q.distanceTo(p); if (d < r && (!best || d < best.d)) best = { d, q }; };
-    room.floor.forEach(([x, z]) => { test(new THREE.Vector3(x, 0, z), 0.14); test(new THREE.Vector3(x, H, z), 0.14); });
-    if (!best) room.floor.forEach((a, i) => {
-      const b = room.floor[(i + 1) % room.floor.length], q = new THREE.Vector3();
-      for (const l of [new THREE.Line3(new THREE.Vector3(a[0], 0, a[1]), new THREE.Vector3(b[0], 0, b[1])), new THREE.Line3(new THREE.Vector3(a[0], H, a[1]), new THREE.Vector3(b[0], H, b[1])), new THREE.Line3(new THREE.Vector3(a[0], 0, a[1]), new THREE.Vector3(a[0], H, a[1]))]) test(l.closestPointToPoint(p, true, q).clone(), 0.07);
-    });
+    for (const l of edges) { test(l.start, 0.14); test(l.end, 0.14); }
+    if (!best) for (const l of edges) test(l.closestPointToPoint(p, true, new THREE.Vector3()), 0.07);
     return h.group.localToWorld(best?.q ?? p);
   }
   pick(h) {

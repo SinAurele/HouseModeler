@@ -1,8 +1,9 @@
-import { h, btn, icon, toast, run, dialog, confirmBox, ask, meters, sqm, day, save, fileName, parseMeters } from './ui.js';
+import { h, btn, icon, toast, run, dialog, confirmBox, ask, meters, sqm, day, save, fileName, parseMeters, newPassword } from './ui.js';
 import { backend, http, native, shareBackend, syncAll, syncProject, hideRemote } from './backend.js';
 import { planView } from './plan.js';
 import { legalContent } from './legal.js';
 import { emptyProject, newId, validateProject, applyCapture, projectFiles } from '../../shared/model.js';
+import { areaAbove } from '../../shared/ceiling.js';
 import { area, perimeter, scaleRoom, composeT, centroid, applyT } from '../../shared/geometry.js';
 
 const root = document.getElementById('app'), app = backend.native;
@@ -54,14 +55,14 @@ function authForm(done) {
   let mode = 'login';
   const box = h('div', { class: 'card stack' });
   const draw = () => {
-    const reg = mode === 'register', email = h('input', { type: 'email', required: true, autocomplete: 'username' }), pw = h('input', { type: 'password', required: true, autocomplete: reg ? 'new-password' : 'current-password', minLength: reg ? 12 : 1, maxLength: 200 });
+    const reg = mode === 'register', email = h('input', { type: 'email', required: true, autocomplete: 'username' }), twice = reg && newPassword('Mot de passe'), pw = twice ? twice.input : h('input', { type: 'password', required: true, autocomplete: 'current-password', maxLength: 200 });
     const code = h('input', { autocomplete: 'off' }), ok = h('input', { type: 'checkbox', required: true });
     box.replaceChildren(h('h2', {}, reg ? 'Créer un compte' : 'Connexion'), h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); run(async () => {
       const cfg = await backend.request('GET', '/api/config');
       await backend.request('POST', `/api/auth/${mode}`, { body: { email: email.value, password: pw.value, ...(reg && { terms: ok.checked ? cfg.terms : '', code: code.value }) } });
       await done();
     }, e.submitter); } },
-    h('label', {}, 'Adresse e-mail', email), h('label', {}, reg ? 'Mot de passe (12 caractères minimum)' : 'Mot de passe', pw),
+    h('label', {}, 'Adresse e-mail', email), twice ? twice.fields : h('label', {}, 'Mot de passe', pw),
     reg && (app || config?.signupCode) && h('label', {}, 'Code d’invitation (si demandé)', code),
     reg && h('label', { class: 'check' }, ok, h('span', {}, 'J’ai lu et j’accepte les ', h('a', { href: '#/legal', target: app ? null : '_blank' }, 'conditions d’utilisation et la politique de confidentialité'), '.')),
     h('button', { class: 'btn main' }, reg ? 'Créer mon compte' : 'Se connecter')),
@@ -93,7 +94,7 @@ async function account() {
     const user = config.email && await native.request('GET', '/api/me').catch((e) => ({ error: e }));
     return show(bar('Compte et synchronisation', '#/'), page(h('div', { class: 'stack' },
       h('p', {}, 'Un compte est facultatif. Il sert à retrouver vos projets en ligne et à les visiter en VR.'),
-      h('div', { class: 'card stack' }, h('label', {}, 'Adresse du serveur', url), h('p', { class: 'muted' }, 'Serveur de test sur votre PC : http://192.168.x.x:8080 (même Wi-Fi). Ailleurs, https est obligatoire.'), btn(config.server ? 'Modifier' : 'Enregistrer', async () => { await native.setServer(url.value.trim()); toast('Serveur enregistré'); await account(); })),
+      h('div', { class: 'card stack' }, h('label', {}, 'Adresse du serveur', url), h('p', { class: 'muted' }, 'Serveur de test sur votre PC : http://192.168.x.x:8420 (même Wi-Fi). Ailleurs, https est obligatoire.'), btn(config.server ? 'Modifier' : 'Enregistrer', async () => { await native.setServer(url.value.trim()); toast('Serveur enregistré'); await account(); })),
       config.server && !config.email && authForm(account),
       user?.error && h('p', { class: 'bad-text' }, user.error.message),
       user && accountCards(user, account), footer())));
@@ -104,10 +105,10 @@ async function account() {
 function accountCards(user, reload) {
   const out = async () => { await backend.request('POST', '/api/auth/logout').catch((e) => { if (e.status !== 401) throw e; }); me = null; app ? await account() : go('#/'); };
   if (user.error) return h('div', { class: 'card' }, btn('Se déconnecter', out));
-  const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true }), next = h('input', { type: 'password', autocomplete: 'new-password', minLength: 12, required: true });
+  const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true }), next = newPassword('Nouveau mot de passe');
   return [
     h('div', { class: 'card stack' }, h('h2', {}, user.email), h('p', { class: 'muted' }, `${Math.round(user.used / 1048576)} Mo utilisés sur ${Math.round(user.quota / 1048576)} Mo`), h('div', { class: 'row' }, app && btn('Synchroniser', sync, { ico: 'sync', cls: 'main' }), btn('Se déconnecter', out), user.sessions > 1 && btn(`Déconnecter les autres appareils (${user.sessions - 1})`, async () => { await backend.request('POST', '/api/me/logout-others'); toast('Autres appareils déconnectés'); await reload(); }))),
-    h('form', { class: 'card stack', onsubmit: (e) => { e.preventDefault(); run(async () => { await backend.request('POST', '/api/me/password', { body: { password: cur.value, next: next.value } }); toast('Mot de passe modifié. Les autres appareils sont déconnectés.'); await reload(); }, e.submitter); } }, h('h2', {}, 'Changer de mot de passe'), h('label', {}, 'Mot de passe actuel', cur), h('label', {}, 'Nouveau mot de passe (12 caractères minimum)', next), h('div', {}, h('button', { class: 'btn' }, 'Modifier'))),
+    h('form', { class: 'card stack', onsubmit: (e) => { e.preventDefault(); run(async () => { await backend.request('POST', '/api/me/password', { body: { password: cur.value, next: next.input.value } }); toast('Mot de passe modifié. Les autres appareils sont déconnectés.'); await reload(); }, e.submitter); } }, h('h2', {}, 'Changer de mot de passe'), h('label', {}, 'Mot de passe actuel', cur), next.fields, h('div', {}, h('button', { class: 'btn' }, 'Modifier'))),
     h('div', { class: 'card stack' }, h('h2', {}, 'Mes données'), h('p', { class: 'muted' }, 'Récupérez les informations liées à votre compte. Chaque projet s’exporte aussi en entier depuis sa page.'), h('div', { class: 'row' },
       btn('Exporter les données du compte', async () => save(new Blob([JSON.stringify(await backend.request('GET', '/api/me/export'), null, 2)], { type: 'application/json' }), 'housemodeler-compte.json'), { ico: 'down' }),
       btn('Supprimer mon compte', async () => { const p = await ask('Supprimer définitivement le compte ?', 'Tous les projets en ligne et liens de partage seront effacés. Confirmez avec votre mot de passe.', '', { type: 'password' }); if (!p) return; await backend.request('POST', '/api/me/delete', { body: { password: p } }); toast('Compte supprimé'); me = null; go('#/'); }, { cls: 'bad' }))),
@@ -140,11 +141,13 @@ async function project(id) {
     return [h('div', { class: 'card stack' },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, r.name), h('span', { class: 'badge' }, r.calibrated ? 'Étalonnée' : { arcore: 'Précision AR', sensors: 'Approximatif', demo: 'Démonstration', arkit: 'Précision AR' }[r.method])),
       h('p', {}, `${sqm(area(r.floor))} · périmètre ${meters(perimeter(r.floor))} · hauteur ${meters(r.height)} · ${r.photos.length} photos`),
+      r.slopes?.length > 0 && h('p', {}, `Sous toiture : ${sqm(areaAbove(r, 1.8))} à plus de 1,80 m de hauteur`),
       h('div', { class: 'row' }, btn('Ajouter des photos', () => capture(r), { ico: 'camera', cls: 'main small' }), btn('Visiter', () => go(`#/v/${id}/${r.id}`), { ico: 'walk', cls: 'small' }), btn('Pivoter 90°', () => spin(90), { ico: 'turn', cls: 'small' }), btn('Pivoter 5°', () => spin(5), { cls: 'small' })),
       h('div', { class: 'row' },
         btn('Renommer', async () => { const n = await ask('Renommer la pièce', 'Nom', r.name, { maxLength: 80 }); if (n) await edit(r.id, (q) => ({ ...q, name: n })); }, { cls: 'small' }),
         btn(floorName(r.level), async () => { const v = await dialog('Étage de la pièce', (close) => h('div', { class: 'row' }, [-2, -1, 0, 1, 2, 3, 4].map((l) => btn(floorName(l), () => close(l), { cls: l === r.level ? 'on' : '' })))); if (v != null) { level = v; await edit(r.id, (q) => ({ ...q, level: v })); } }, { cls: 'small' }),
         btn('Étalonner', () => calibrate(r), { ico: 'ruler', cls: 'small' }),
+        btn('Plafond', () => ceiling(r), { cls: 'small' }),
         r.captures.length > 1 && btn('Prises de vue', () => captures(r), { cls: 'small' }),
         btn('Supprimer', async () => { if (await confirmBox('Supprimer la pièce ?', `« ${r.name} » et ses ${r.photos.length} photos seront supprimées.`, 'Supprimer')) { sel = null; await commit({ ...doc, rooms: doc.rooms.filter((q) => q.id !== r.id), deletedRooms: [...doc.deletedRooms, r.id] }); } }, { cls: 'small bad' })))];
   }
@@ -156,6 +159,30 @@ async function project(id) {
     });
     if (v) await rescale(r.id, v[1] / (v[0] < 0 ? r.height : len(v[0])), edit);
   }
+  /** Hauteur et pans inclinés, modifiables à la main (pièces sous toiture). */
+  async function ceiling(r) {
+    const n = r.floor.length, len = (i) => Math.hypot(r.floor[i][0] - r.floor[(i + 1) % n][0], r.floor[i][1] - r.floor[(i + 1) % n][1]), text = (v) => v.toFixed(2).replace('.', ',');
+    const v = await dialog('Plafond de la pièce', (close) => {
+      const top = h('input', { inputMode: 'decimal', value: text(r.height) }), rows = h('div', { class: 'stack' }), list = [];
+      const xs = r.floor.map((p) => p[0]), zs = r.floor.map((p) => p[1]), pad = 0.7, u = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) / 100;
+      const map = h('svg', { class: 'plan mini', role: 'img', 'aria-label': 'Murs numérotés', viewBox: `${Math.min(...xs) - pad} ${Math.min(...zs) - pad} ${Math.max(...xs) - Math.min(...xs) + 2 * pad} ${Math.max(...zs) - Math.min(...zs) + 2 * pad}` }, h('polygon', { class: 'room', points: r.floor.join(' '), 'stroke-width': u }),
+        r.floor.map((a, i) => { const b = r.floor[(i + 1) % n], L = len(i); return h('text', { x: (a[0] + b[0]) / 2 + ((b[1] - a[1]) / L) * 0.35, y: (a[1] + b[1]) / 2 - ((b[0] - a[0]) / L) * 0.35, 'font-size': u * 9 }, i + 1); }));
+      const add = (s = { wall: list.length ? (list.at(-1).wall.value * 1 + 2) % n : 0, low: 1, run: 1.5 }) => {
+        const e = { wall: h('select', {}, r.floor.map((_, i) => h('option', { value: i, selected: i === s.wall }, `Mur ${i + 1} (${meters(len(i))})`))), low: h('input', { inputMode: 'decimal', value: text(s.low) }), run: h('input', { inputMode: 'decimal', value: text(s.run) }) };
+        e.el = h('div', { class: 'card stack' }, h('label', {}, 'La pente part du', e.wall), h('label', {}, 'Hauteur au pied de la pente (m)', e.low), h('label', {}, 'Distance au mur où elle s’arrête (m)', e.run), btn('Retirer cette pente', () => { list.splice(list.indexOf(e), 1); e.el.remove(); }, { cls: 'small bad' }));
+        list.push(e); rows.append(e.el);
+      };
+      (r.slopes ?? []).forEach((s) => add(s));
+      return [map, h('label', {}, 'Hauteur au plus haut (m)', top), rows, btn('Ajouter une pente de toit', () => add(), { ico: 'plus', cls: 'small' }), h('div', { class: 'row' }, btn('Annuler', () => close()), btn('Enregistrer', () => {
+        const height = parseMeters(top.value); if (!height || height < 1 || height > 15) throw new Error('Hauteur invalide');
+        const slopes = list.map((e) => ({ wall: +e.wall.value, low: Number.parseFloat(e.low.value.replace(',', '.')), run: parseMeters(e.run.value) }));
+        if (new Set(slopes.map((s) => s.wall)).size !== slopes.length) throw new Error('Une seule pente par mur');
+        if (slopes.some((s) => !(s.low >= 0 && s.low < height - 0.05) || !(s.run > 0.05 && s.run < 100))) throw new Error('Le pied de la pente doit être plus bas que le plafond, et la distance positive.');
+        close({ height, slopes });
+      }, { cls: 'main' }))];
+    });
+    if (v) await edit(r.id, (q) => ({ ...q, ...v }));
+  }
   async function captures(r) {
     const s = await dialog('Prises de vue', (close) => [r.captures.map((c, i) => h('div', { class: 'row' }, h('span', { class: 'grow' }, `${day(c.at)} · ${r.photos.filter((f) => f.set === c.id).length} photos`), i > 0 && btn('Supprimer', () => close(c.id), { cls: 'small bad' }))), h('p', { class: 'muted' }, 'La première prise définit la pièce : elle ne peut pas être supprimée seule.'), btn('Fermer', () => close())]);
     if (s) await edit(r.id, (q) => ({ ...q, captures: q.captures.filter((c) => c.id !== s), photos: q.photos.filter((f) => f.set !== s), depths: q.depths.filter((f) => f.set !== s) }));
@@ -164,7 +191,7 @@ async function project(id) {
     if (app && config.arcore) {
       const how = r ? await dialog(`Compléter « ${r.name} »`, (c) => [h('p', {}, 'Que voulez-vous faire ?'), btn('Ajouter des vues pour améliorer', () => c('add')), btn('Mettre à jour : la pièce a changé', () => c('replace'))]) : 'new';
       if (!how) return;
-      await native.startAr({ pid: id, room: r && { id: r.id, name: r.name, floor: r.floor, height: r.height }, replace: how === 'replace' });
+      await native.startAr({ pid: id, room: r && { id: r.id, name: r.name, floor: r.floor, height: r.height, slopes: r.slopes }, replace: how === 'replace' });
       return; // au retour, onNativeResume intègre le résultat
     }
     return go(`#/c/${id}${r ? `/${r.id}` : ''}`);

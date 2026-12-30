@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { h, btn, toast, dialog, ask, parseMeters, meters, sqm, run } from './ui.js';
 import * as G from '../../shared/geometry.js';
+import { addSlope, ceilingAt } from '../../shared/ceiling.js';
 import { newId } from '../../shared/model.js';
 import { estimateFocal } from '../../shared/focal.js';
 
@@ -48,8 +49,8 @@ export async function captureScreen(root, { room = null, saveFile }) {
   await video.play();
 
   const eye = [0, intro.eye, 0], cam = new THREE.PerspectiveCamera(), q = new THREE.Quaternion(), prevQ = new THREE.Quaternion();
-  const S = { step: '', corners: [], height: 2.5, ceiling: false, openings: [], pendingOpen: null, kind: null, photos: [], thumbs: [], targets: [], hold: 0, speed: 9, align: [], T: { x: 0, z: 0, rot: 0 }, stations: [], at: [0, 0], wakeLock: null, first: 0 };
-  const known = room && { floor: room.floor, height: room.height };
+  const S = { step: '', corners: [], height: 2.5, ceiling: false, openings: [], slopes: [], undo: [], pendingOpen: null, kind: null, photos: [], thumbs: [], targets: [], hold: 0, speed: 9, align: [], T: { x: 0, z: 0, rot: 0 }, stations: [], at: [0, 0], wakeLock: null, first: 0 };
+  const known = room && { floor: room.floor, height: room.height, slopes: room.slopes };
   const vw = () => video.videoWidth, vh = () => video.videoHeight;
   const focal = () => Math.max(vw(), vh()) / 2 / Math.tan((LONG_FOV / 2) * DEG);
   let sensed = false, stop = false, resolve;
@@ -81,19 +82,22 @@ export async function captureScreen(root, { room = null, saveFile }) {
       say('Hauteur du plafond', 'Sans changer de coin, levez le téléphone jusqu’à l’angle du plafond.');
       bottom.replaceChildren(btn('Saisir la hauteur', async () => { const v = parseMeters(await ask('Hauteur sous plafond', 'En mètres', '2,50', { inputMode: 'decimal' })); if (v && v > 1.5 && v < 15) { S.height = v; go('corners'); } }), btn('Marquer', mark, { cls: 'main' }));
     } else if (step === 'openings') {
-      say('Portes et fenêtres', 'Facultatif : choisissez un type puis visez deux angles opposés de l’ouverture.');
-      bottom.replaceChildren(btn('Porte', () => open('door')), btn('Fenêtre', () => open('window')), btn('Passage', () => open('passage')), btn(S.openings.length ? 'Continuer' : 'Passer', startPhotos, { cls: 'main' }));
+      const n = S.openings.length, k = S.slopes.length;
+      say('Portes, fenêtres, toit', n || k ? `Relevé : ${n} ouverture${n > 1 ? 's' : ''}, ${k} pente${k > 1 ? 's' : ''}. Ajoutez-en ou passez aux photos.` : 'Facultatif : choisissez un élément à relever, ou passez aux photos.');
+      bottom.replaceChildren(btn('Porte', () => open('door')), btn('Fenêtre', () => open('window')), btn('Passage', () => open('passage')), btn('Toit en pente', () => open('slope')),
+        btn(S.undo.length ? 'Annuler le dernier' : 'Revoir les coins', () => { const u = S.undo.pop(); if (u) Object.assign(S, u); go(u ? 'openings' : 'corners'); }), btn('Passer aux photos', startPhotos, { cls: 'main' }));
     } else if (step === 'opening') {
-      say(S.pendingOpen ? 'Angle opposé' : 'Premier angle', S.pendingOpen ? 'Visez l’angle diagonalement opposé (en haut).' : 'Visez un angle du bas de l’ouverture.');
-      bottom.replaceChildren(btn('Annuler', () => { S.pendingOpen = null; go('openings'); }), btn('Marquer', mark, { cls: 'main' }));
+      if (S.kind === 'slope') say(S.pendingOpen ? 'Haut de la pente' : 'Pied de la pente', S.pendingOpen ? 'Sur un mur voisin, visez l’endroit où la pente s’arrête (plafond ou faîtage).' : 'Visez la ligne où le toit rejoint le mur bas.');
+      else say(S.pendingOpen ? 'Angle opposé' : 'Premier angle', S.pendingOpen ? 'Premier angle marqué. Étirez le rectangle jusqu’à l’angle opposé, en haut.' : 'Visez un angle du bas de l’ouverture.');
+      bottom.replaceChildren(btn(S.pendingOpen ? 'Refaire le 1er point' : 'Annuler', () => { const p = S.pendingOpen; S.pendingOpen = null; go(p ? 'opening' : 'openings'); }), btn('Marquer', mark, { cls: 'main' }));
     } else if (step === 'align') {
       const k = S.first + S.align.length, F = floor();
       say(S.align.length ? 'Second coin de repérage' : 'Où êtes-vous dans la pièce ?', 'Visez au sol le coin clignotant sur le plan.');
       S.want = k % F.length;
       bottom.replaceChildren(cancel(), btn('Autre coin', () => { S.first = (S.first + 1) % F.length; S.align = []; go('align'); }), btn('Marquer', mark, { cls: 'main' }));
     } else if (step === 'photos') {
-      say('Photos', 'Amenez le viseur sur les points orange. La photo part toute seule.');
-      bottom.replaceChildren(btn('Photo ici', () => shoot(null)), btn('Autre endroit', moveOn), btn('Terminer', end, { cls: 'main' }));
+      say('Photos', 'Restez à cet endroit et amenez le viseur sur les points orange. Pour changer de place, touchez « Autre endroit ».');
+      bottom.replaceChildren(!known && btn('Retour', () => go('openings')), btn('Photo ici', () => shoot(null)), btn('Autre endroit', moveOn), btn('Terminer', end, { cls: 'main' }));
     }
   }
   function open(kind) { S.kind = kind; S.pendingOpen = null; go('opening'); }
@@ -108,9 +112,15 @@ export async function captureScreen(root, { room = null, saveFile }) {
       const w = G.rayToWall([S.T.x, eye[1], S.T.z], turned(dir()), floor());
       if (!w) throw new Error('Visez un mur');
       if (!S.pendingOpen) { S.pendingOpen = w; return go('opening'); }
-      const o = G.openingFrom(S.pendingOpen, w, S.kind, floor(), S.height); S.pendingOpen = null;
-      if (!o) { go('opening'); throw new Error('Les deux angles doivent être sur le même mur'); }
-      S.openings.push(o); return go('openings');
+      const before = { openings: S.openings.slice(), slopes: S.slopes.slice(), height: S.height };
+      if (S.kind === 'slope') {
+        const s = addSlope(shape(), S.pendingOpen, w);
+        if (!s) throw new Error('Visez le haut de la pente sur un autre mur que celui du pied');
+        S.pendingOpen = null; Object.assign(S, s); S.undo.push(before); toast(`Pente ajoutée, hauteur maximale ${meters(S.height)}`); return go('openings');
+      }
+      const o = draft(w); S.pendingOpen = null;
+      if (!o) { go('opening'); throw new Error('Ouverture trop petite, ou angles sur deux murs différents : reprenez le premier angle'); }
+      S.undo.push(before); S.openings.push(o); return go('openings');
     }
     const p = aimFloor();
     if (!p) throw new Error('Visez plus bas, vers l’angle au sol');
@@ -127,10 +137,17 @@ export async function captureScreen(root, { room = null, saveFile }) {
     S.corners.push(p);
     go(S.corners.length === 1 ? 'height' : 'corners');
   }
+  const shape = () => ({ floor: floor(), height: S.height, slopes: S.slopes });
+  /** Ouverture entre le premier angle marqué et le point visé, limitée par le plafond. */
+  const draft = (w) => {
+    const p = S.pendingOpen, F = floor(); if (!p || !w || p.wall !== w.wall) return null;
+    const a = F[p.wall], b = F[(p.wall + 1) % F.length], L = G.dist(a, b), at = (u) => ceilingAt(shape(), [a[0] + ((b[0] - a[0]) * u) / L, a[1] + ((b[1] - a[1]) * u) / L]);
+    return G.openingFrom(p, w, S.kind, F, Math.min(at(p.u), at(w.u)));
+  };
   const turned = (d) => { const [x, z] = G.applyT({ x: 0, z: 0, rot: S.T.rot }, [d[0], d[2]]); return [x, d[1], z]; };
   function closeLoop() {
     if (!G.isSimple(S.corners)) throw new Error('Les murs se croisent : annulez le dernier coin et reprenez dans l’ordre.');
-    const c = G.canonical(S.corners); S.corners = c.floor;
+    const c = G.canonical(S.corners); S.corners = c.floor; S.ceiling = false; S.undo = []; S.openings = []; S.slopes = [];
     toast(`Surface : ${sqm(G.area(S.corners))}`); go('openings');
   }
   function startPhotos() {
@@ -168,7 +185,7 @@ export async function captureScreen(root, { room = null, saveFile }) {
     const photos = S.photos.map((p) => ({ ...p, fx: f, fy: f }));
     finish({
       method: 'sensors', setId: newId(), at: Date.now(), replace: intro.replace,
-      rooms: [room ? { roomId: room.id, photos, depths: [], openings: [], floor: [] } : { name: intro.name, floor: S.corners, height: S.height, openings: S.openings, photos, depths: [] }],
+      rooms: [room ? { roomId: room.id, photos, depths: [], openings: [], floor: [] } : { name: intro.name, floor: S.corners, height: S.height, openings: S.openings, slopes: S.slopes, photos, depths: [] }],
     });
   }
 
@@ -186,12 +203,25 @@ export async function captureScreen(root, { room = null, saveFile }) {
     const proj = (p) => { const v = new THREE.Vector3(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]).applyQuaternion(inv); return v.z > -0.05 ? null : [W / 2 - (v.x * f) / v.z, H / 2 + (v.y * f) / v.z]; };
     x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
     // Contour de la pièce, dans le repère de la station.
-    const back = G.invertT(S.T), F = (known && !S.align.length && S.step !== 'photos' && S.step !== 'opening' ? [] : floor()).map((p) => G.applyT(back, p));
+    const back = G.invertT(S.T), F = (known && !S.align.length && S.step !== 'photos' ? [] : floor()).map((p) => G.applyT(back, p));
     const seg = (a, b, c = '#ff8a3d') => { const p = proj(a), r = proj(b); if (p && r) { x.strokeStyle = c; x.lineWidth = 3; x.beginPath(); x.moveTo(...p); x.lineTo(...r); x.stroke(); } };
     const aimed = ['corners', 'align'].includes(S.step) ? aimFloor() : null;
     if (S.step !== 'align') {
-      F.forEach((a, i) => { const b = F[i + 1] ?? (S.step === 'corners' || S.step === 'height' ? null : F[0]); if (b) { seg([a[0], 0, a[1]], [b[0], 0, b[1]]); seg([a[0], S.height, a[1]], [b[0], S.height, b[1]], '#ffffffaa'); } if (S.step !== 'height') seg([a[0], 0, a[1]], [a[0], S.height, a[1]], '#ffffffaa'); });
+      F.forEach((a, i) => { const b = F[i + 1] ?? (S.step === 'corners' || S.step === 'height' ? null : F[0]); if (b) { seg([a[0], 0, a[1]], [b[0], 0, b[1]]); const n = S.slopes.length ? 12 : 1, up = (t) => { const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; return [p[0], ceilingAt(shape(), G.applyT(S.T, p)), p[1]]; }; for (let k = 0; k < n; k++) seg(up(k / n), up((k + 1) / n), '#ffffffaa'); } if (S.step !== 'height') seg([a[0], 0, a[1]], [a[0], ceilingAt(shape(), G.applyT(S.T, a)), a[1]], '#ffffffaa'); });
       if (S.step === 'corners' && aimed && F.length) { const a = F.at(-1); seg([a[0], 0, a[1]], [aimed[0], 0, aimed[1]], '#fff'); }
+    }
+    let hint = null;
+    if (S.step === 'opening' || S.step === 'openings') {
+      const Fr = floor(), at = (wall, u, y) => { const a = Fr[wall], b = Fr[(wall + 1) % Fr.length], L = G.dist(a, b), p = G.applyT(back, [a[0] + ((b[0] - a[0]) * u) / L, a[1] + ((b[1] - a[1]) * u) / L]); return [p[0], y, p[1]]; };
+      const box = (wall, u0, u1, y0, y1, c) => { const q = [at(wall, u0, y0), at(wall, u1, y0), at(wall, u1, y1), at(wall, u0, y1)]; q.forEach((p, i) => seg(p, q[(i + 1) % 4], c)); };
+      for (const o of S.openings) box(o.wall, o.offset, o.offset + o.width, o.bottom, o.bottom + o.height, '#5db7ff');
+      const w = S.step === 'opening' && G.rayToWall([S.T.x, eye[1], S.T.z], turned(dir()), Fr), p0 = S.step === 'opening' && S.pendingOpen;
+      if (p0) {
+        if (w && S.kind !== 'slope' && w.wall === p0.wall) { box(w.wall, p0.u, w.u, p0.v, w.v, '#35c27a'); hint = `${meters(Math.abs(w.u - p0.u))} × ${meters(Math.abs(w.v - p0.v))}`; }
+        else if (w && S.kind === 'slope' && w.wall !== p0.wall) { seg(at(p0.wall, 0, p0.v), at(p0.wall, G.dist(Fr[p0.wall], Fr[(p0.wall + 1) % Fr.length]), p0.v), '#35c27a'); hint = `haut à ${meters(w.v)}`; }
+        else hint = S.kind === 'slope' ? 'visez un autre mur' : 'restez sur le même mur';
+        const s = proj(at(p0.wall, p0.u, p0.v)); if (s) { x.fillStyle = '#35c27a'; x.beginPath(); x.arc(...s, 10, 0, 7); x.fill(); x.lineWidth = 3; x.strokeStyle = '#fff'; x.stroke(); }
+      } else if (w) hint = `à ${meters(w.v)} du sol`;
     }
     let ring = 0;
     if (S.step === 'photos') {
@@ -214,8 +244,8 @@ export async function captureScreen(root, { room = null, saveFile }) {
     }
     x.strokeStyle = '#fff'; x.lineWidth = 2.5; x.beginPath(); x.arc(W / 2, H / 2, 24, 0, 7); x.moveTo(W / 2 - 9, H / 2); x.lineTo(W / 2 + 9, H / 2); x.moveTo(W / 2, H / 2 - 9); x.lineTo(W / 2, H / 2 + 9); x.stroke();
     if (ring) { x.strokeStyle = '#ff8a3d'; x.lineWidth = 6; x.beginPath(); x.arc(W / 2, H / 2, 31, -Math.PI / 2, -Math.PI / 2 + Math.min(1, ring) * 6.283); x.stroke(); }
-    if (aimed) {
-      const a = S.step === 'corners' && S.corners.at(-1), t = a ? `mur ${meters(G.dist(a, aimed))}` : `à ${meters(Math.hypot(...aimed))}`;
+    if (aimed || hint) {
+      const a = !hint && S.step === 'corners' && S.corners.at(-1), t = hint ?? (a ? `mur ${meters(G.dist(a, aimed))}` : `à ${meters(Math.hypot(...aimed))}`);
       x.font = '700 18px system-ui'; x.textAlign = 'center'; x.fillStyle = '#0b1a2bd0'; const w = x.measureText(t).width + 20; x.fillRect(W / 2 - w / 2, H / 2 + 40, w, 30); x.fillStyle = '#fff'; x.fillText(t, W / 2, H / 2 + 61);
     }
     drawMap(now, aimed);
@@ -232,7 +262,7 @@ export async function captureScreen(root, { room = null, saveFile }) {
       const d = turned(dir()), o = [S.T.x, S.T.z], c = at(o); dot(o, '#ff8a3d'); m.strokeStyle = '#ff8a3d'; m.beginPath(); m.moveTo(...c); m.lineTo(c[0] + d[0] * 26, c[1] + d[2] * 26); m.stroke();
     }
   }
-  S.height = known?.height ?? 2.5;
+  S.height = known?.height ?? 2.5; S.slopes = known?.slopes ?? [];
   go(room ? 'align' : 'corners');
   requestAnimationFrame(loop);
   return done;

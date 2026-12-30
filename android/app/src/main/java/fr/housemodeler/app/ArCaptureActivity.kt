@@ -52,7 +52,7 @@ import kotlin.math.*
  * Tout l'état du relevé est modifié sur le fil OpenGL ; les boutons y déposent leurs actions.
  */
 class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
-    companion object { const val FALLBACK = 2; private const val TAG = "ArCapture" }
+    companion object { const val FALLBACK = 2; private const val TAG = "ArCapture"; private const val FREE_TIP = "Tournez autour des meubles, visez les poutres et les recoins. Chaque nouvelle vue est photographiée toute seule." }
     private enum class Step { FLOOR, CORNERS, HEIGHT, OPENINGS, OPENING, ALIGN, PHOTOS }
     private class View3(val json: JSONObject, val p: DoubleArray, val q: DoubleArray)
     private class UserError(m: String) : Exception(m)
@@ -77,6 +77,8 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private var step = Step.FLOOR; private var origin: Anchor? = null; private var floorSince = 0L
     private var corners = mutableListOf<P2>(); private var height = 2.5; private var ceiling = false
     private var openings = mutableListOf<Opening>(); private var kind = "door"; private var first: WallHit? = null
+    private var slopes = listOf<Slope>(); private var undo = mutableListOf<Triple<List<Opening>, List<Slope>, Double>>()
+    private var free = false; private var draft = emptyList<DoubleArray>(); private var pin: DoubleArray? = null
     private var align = mutableListOf<P2>(); private var alignFrom = 0; private var toRoom: Placement? = null
     private var photos = mutableListOf<View3>(); private var depths = mutableListOf<View3>()
     private var stations = listOf<P2>(); private var station = 0; private var targets = mutableListOf<DoubleArray>(); private var targetCount = 0; private var targetsAt: DoubleArray? = null
@@ -93,6 +95,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
         pid = Store.check(args.getString("pid")); replace = args.optBoolean("replace")
         args.optJSONObject("room")?.let { r ->
             knownId = r.getString("id"); height = r.getDouble("height")
+            r.optJSONArray("slopes")?.let { l -> slopes = (0 until l.length()).map { val o = l.getJSONObject(it); Slope(o.getInt("wall"), o.getDouble("low"), o.getDouble("run")) } }
             val f = r.getJSONArray("floor"); known = (0 until f.length()).map { P2(f.getJSONArray(it).getDouble(0), f.getJSONArray(it).getDouble(1)) }
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -238,17 +241,19 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             aim?.let { a -> wallCorner(s, a)?.let { aim = it; snapped = true } }
             aim?.let { a -> label = if (step == Step.CORNERS && corners.isNotEmpty()) "mur %.2f m".format(corners.last().dist(a)) else "à %.2f m".format(me.dist(a)) }
         } else if (step == Step.HEIGHT) Geo.rayHeightAt(eye, dir, corners[0])?.takeIf { it > 0 }?.let { label = "hauteur %.2f m".format(it) }
-        if (step == Step.PHOTOS) guide(f, me, dt)
+        draft = emptyList(); pin = null
+        if (step == Step.OPENING) label = preview()
+        if (step == Step.PHOTOS) { if (free) freeShots(f, dt) else guide(f, me, dt) }
         if (shootNow && shoot(f)) shootNow = false
-        if (depthOn && step != Step.FLOOR && depths.size < 400 && turnSpeed < 1.2 && (lastDepth == null || angle(lastDepth!!, cam.pose) > 0.21 || distance(lastDepth!!, cam.pose) > 0.2)) keepDepth(f)
+        if (depthOn && step != Step.FLOOR && depths.size < 800 && turnSpeed < 1.2 && (lastDepth == null || angle(lastDepth!!, cam.pose) > 0.21 || distance(lastDepth!!, cam.pose) > 0.2)) keepDepth(f)
 
         val m = FloatArray(16); val v = FloatArray(16); val p = FloatArray(16); val pv = FloatArray(16); val mvp = FloatArray(16)
         origin!!.pose.toMatrix(m, 0); cam.getViewMatrix(v, 0); cam.getProjectionMatrix(p, 0, 0.05f, 60f); Matrix.multiplyMM(pv, 0, p, 0, v, 0); Matrix.multiplyMM(mvp, 0, pv, 0, m, 0)
         val aligned = known == null || toRoom != null; val inSession = if (known == null) corners.toList() else if (aligned) known!!.map(toRoom!!.inverse()::apply) else emptyList()
         val closed = step !in listOf(Step.CORNERS, Step.HEIGHT); val at = targetsAt
-        val pts = if (at != null && step == Step.PHOTOS) targets.map { t -> DoubleArray(3) { eye[it] + t[it] * 2 } } else emptyList()
+        val pts = if (at != null && step == Step.PHOTOS && !free) targets.map { t -> DoubleArray(3) { eye[it] + t[it] * 2 } } else emptyList()
         hud.scene = if (step == Step.ALIGN) Scene(FloatArray(16), known!!, true, blink = known!![(alignFrom + align.size) % known!!.size], label = label, look = null)
-        else Scene(mvp, inSession, closed, height, corners.size > 1 || closed, aim, if (ceiling) height else 0.0, snapped, label, pts, nearest()?.let { t -> DoubleArray(3) { eye[it] + t[it] * 2 } }, hold / 0.45f, if (step == Step.PHOTOS) stations else emptyList(), if (targetsAt == null) station else -1, me, P2(dir[0], dir[2]), null, openings.toList())
+        else Scene(mvp, inSession, closed, height, corners.size > 1 || closed, aim, if (ceiling) height else 0.0, snapped, label, pts, nearest()?.let { t -> DoubleArray(3) { eye[it] + t[it] * 2 } }, hold / 0.45f, if (step == Step.PHOTOS && !free) stations else emptyList(), if (targetsAt == null) station else -1, me, P2(dir[0], dir[2]), null, openings.toList(), slopes, draft, pin)
     }
 
     /** Si deux murs détectés se croisent près du point visé, leur intersection est plus précise, même cachée par un meuble. */
@@ -273,10 +278,19 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
                     (if (n > 0) "Annuler le coin" to { corners.removeAt(corners.lastIndex); go(Step.CORNERS) } else "Quitter" to { runOnUiThread { quit() } }), "*Marquer" to ::mark,
                     if (n > 0) (if (ceiling) "Viser au sol" else "Viser au plafond") to { ceiling = !ceiling; go(Step.CORNERS) } else null, if (n >= 3) "Terminer le tour" to ::closeLoop else null) }
             Step.HEIGHT -> show("Hauteur du plafond", "Levez le téléphone vers l’angle du plafond, juste au-dessus de ce coin.", "Garder %.2f m".format(height) to { go(Step.CORNERS) }, "*Marquer" to ::mark)
-            Step.OPENINGS -> show("Portes et fenêtres", "Facultatif : choisissez un type, puis visez deux angles opposés.", "Porte" to { open("door") }, "Fenêtre" to { open("window") }, "Passage" to { open("passage") }, (if (openings.isEmpty()) "*Passer" else "*Continuer") to ::startPhotos)
-            Step.OPENING -> show(if (first == null) "Premier angle" else "Angle opposé", if (first == null) "Visez un angle du bas de l’ouverture." else "Visez l’angle opposé, en haut.", "Annuler" to { go(Step.OPENINGS) }, "*Marquer" to ::mark)
+            Step.OPENINGS -> { val n = openings.size; val k = slopes.size
+                show("Portes, fenêtres, toit", if (n + k == 0) "Facultatif : choisissez un élément à relever, ou passez aux photos." else "Relevé : $n ouverture${if (n > 1) "s" else ""}, $k pente${if (k > 1) "s" else ""}. Ajoutez-en ou passez aux photos.",
+                    "Porte" to { open("door") }, "Fenêtre" to { open("window") }, "Passage" to { open("passage") }, "Toit en pente" to { open("slope") },
+                    if (undo.isEmpty()) "Revoir les coins" to { go(Step.CORNERS) } else "Annuler le dernier" to { val u = undo.removeAt(undo.lastIndex); openings = u.first.toMutableList(); slopes = u.second; height = u.third; go(Step.OPENINGS) },
+                    "*Passer aux photos" to ::startPhotos) }
+            Step.OPENING -> { val slope = kind == "slope"
+                show(if (slope) (if (first == null) "Pied de la pente" else "Haut de la pente") else if (first == null) "Premier angle" else "Angle opposé",
+                    if (slope) (if (first == null) "Visez la ligne où le toit rejoint le mur bas." else "Sur un mur voisin, visez l’endroit où la pente s’arrête (plafond ou faîtage).") else if (first == null) "Visez un angle du bas de l’ouverture." else "Premier angle marqué en vert. Étirez le rectangle jusqu’à l’angle opposé, en haut.",
+                    if (first == null) "Annuler" to { go(Step.OPENINGS) } else "Refaire le 1er point" to { first = null; go(Step.OPENING) }, "*Marquer" to ::mark) }
             Step.ALIGN -> show(if (align.isEmpty()) "Repérage dans la pièce" else "Second coin", "Visez au sol le coin clignotant sur le plan, puis marquez.", "Autre coin" to { alignFrom = (alignFrom + 1) % known!!.size; align.clear(); go(Step.ALIGN) }, "*Marquer" to ::mark)
-            Step.PHOTOS -> show("Photos", "Amenez le viseur sur les points orange. La photo part toute seule.", "Photo ici" to { shootNow = true }, if (stations.size > 1) "Endroit suivant" to { nextStation() } else null, "*Terminer" to ::end)
+            Step.PHOTOS -> show(if (free) "Photos libres" else "Photos guidées", if (free) FREE_TIP else "Le cercle bleu est un conseil : vous pouvez bouger pendant les photos.",
+                if (known == null) "Retour" to { go(Step.OPENINGS) } else null, "Photo ici" to { shootNow = true },
+                (if (free) "Photos guidées" else "Photos libres") to { free = !free; go(Step.PHOTOS) }, if (!free && stations.size > 1) "Endroit suivant" to { nextStation() } else null, "*Terminer" to ::end)
         }
     }
     private fun open(k: String) { kind = k; first = null; go(Step.OPENING) }
@@ -287,8 +301,17 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
                 height = y; toast("Hauteur : %.2f m".format(y)); go(Step.CORNERS)
             }
             Step.OPENING -> {
-                val w = Geo.rayToWall(eye, dir, corners) ?: throw UserError("Visez un mur"); val a = first
-                if (a == null) { first = w; go(Step.OPENING) } else { first = null; val o = Geo.opening(a, w, kind, corners, height); if (o == null) { go(Step.OPENING); throw UserError("Les deux angles doivent être sur le même mur") }; openings += o; go(Step.OPENINGS) }
+                val w = Geo.rayToWall(eye, dir, corners) ?: throw UserError("Visez un mur"); val a = first; val before = Triple(openings.toList(), slopes, height)
+                if (a == null) { first = w; buzz(30); go(Step.OPENING) }
+                else if (kind == "slope") {
+                    val s = Geo.addSlope(corners, height, slopes, a, w) ?: throw UserError("Visez le haut de la pente sur un autre mur que celui du pied")
+                    undo += before; first = null; height = s.first; slopes = s.second; buzz(40); toast("Pente ajoutée, hauteur maximale %.2f m".format(height)); go(Step.OPENINGS)
+                } else {
+                    if (a.wall != w.wall) throw UserError("Restez sur le même mur que le premier angle")
+                    val top = min(Geo.ceilingAt(corners, height, slopes, Geo.along(corners, a.wall, a.u)), Geo.ceilingAt(corners, height, slopes, Geo.along(corners, w.wall, w.u)))
+                    val o = Geo.opening(a, w, kind, corners, top) ?: throw UserError("Ouverture trop petite : éloignez les deux angles")
+                    undo += before; first = null; openings += o; buzz(40); go(Step.OPENINGS)
+                }
             }
             Step.ALIGN -> {
                 align += aim ?: throw UserError("Visez l’angle au sol")
@@ -307,24 +330,45 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             else -> {}
         }
     }
+    /** Tracé en direct de l'ouverture ou de la pente, du premier point marqué jusqu'au point visé. */
+    private fun preview(): String? {
+        val a = first; val w = Geo.rayToWall(eye, dir, corners); fun at(wall: Int, u: Double, y: Double) = Geo.along(corners, wall, u).let { doubleArrayOf(it.x, y, it.z) }
+        if (a == null) return w?.let { "à %.2f m du sol".format(it.v) }
+        pin = at(a.wall, a.u, a.v)
+        if (kind == "slope") {
+            if (w == null || w.wall == a.wall) return "visez un autre mur"
+            val n = corners.size; draft = listOf(at(a.wall, 0.0, a.v), at(a.wall, corners[a.wall].dist(corners[(a.wall + 1) % n]), a.v))
+            return "haut à %.2f m".format(w.v)
+        }
+        if (w == null || w.wall != a.wall) return "restez sur le même mur"
+        draft = listOf(at(a.wall, a.u, a.v), at(a.wall, w.u, a.v), at(a.wall, w.u, w.v), at(a.wall, a.u, w.v), at(a.wall, a.u, a.v))
+        return "%.2f × %.2f m".format(abs(w.u - a.u), abs(w.v - a.v))
+    }
     private fun closeLoop() {
         if (!Geo.isSimple(corners)) throw UserError("Les murs se croisent : annulez le dernier coin et reprenez dans l’ordre.")
-        corners = Geo.canonical(corners).toMutableList(); ceiling = false
+        corners = Geo.canonical(corners).toMutableList(); ceiling = false; openings = mutableListOf(); slopes = emptyList(); undo = mutableListOf()
         toast("Surface : %.1f m²".format(Geo.signedArea(corners))); go(Step.OPENINGS)
     }
 
     // --- Photos guidées ---
     private fun startPhotos() {
         val floor = if (known == null) corners else known!!.map(toRoom!!.inverse()::apply)
-        stations = Geo.stations(floor).sortedBy { it.dist(P2(eye[0], eye[2])) }; station = 0; targetsAt = null; targets.clear(); go(Step.PHOTOS)
+        stations = Geo.stations(floor).sortedBy { it.dist(P2(eye[0], eye[2])) }; station = 0; targetsAt = null; targets.clear(); free = false; go(Step.PHOTOS)
+    }
+    /** Photographie toute vue nouvelle dès que le téléphone est stable : autour des meubles, sous les poutres… */
+    private fun freeShots(f: Frame, dt: Float) {
+        val p = local(f.camera.pose); val seen = photos.any { v -> val q = Pose(FloatArray(3) { v.p[it].toFloat() }, FloatArray(4) { v.q[it].toFloat() }); distance(q, p) < 0.45 && angle(q, p) < 0.44 }
+        val steady = turnSpeed < 0.3 && moveSpeed < 0.25; hold = if (!seen && steady && photos.size < 400) hold + dt * 0.75f else 0f
+        setTip(if (seen) "Vue déjà prise : déplacez-vous ou visez ailleurs. ${photos.size} photos." else if (!steady) "Nouvelle vue : arrêtez-vous un instant. ${photos.size} photos." else FREE_TIP)
+        if (hold > 0.45f && shoot(f)) hold = 0f
     }
     private fun nextStation() { station = (station + 1) % stations.size; targets.clear(); targetsAt = null; targetCount = 0 }
-    private fun nearest() = if (step == Step.PHOTOS) targets.minByOrNull { angleTo(it) } else null
+    private fun nearest() = if (step == Step.PHOTOS && !free) targets.minByOrNull { angleTo(it) } else null
     private fun angleTo(t: DoubleArray) = acos((0..2).sumOf { t[it] * dir[it] }.coerceIn(-1.0, 1.0))
     private fun guide(f: Frame, me: P2, dt: Float) {
         if (targetsAt == null) {
             if (stations.isEmpty()) return
-            val far = me.dist(stations[station]); setTip("Placez-vous sur le cercle bleu au sol (%.1f m). Endroit %d sur %d.".format(far, station + 1, stations.size))
+            val far = me.dist(stations[station]); setTip("Allez vers le cercle bleu au sol (%.1f m), endroit %d sur %d. Ou choisissez « Photos libres ».".format(far, station + 1, stations.size))
             if (far > 0.45) return
             // Téléphone vertical : la largeur de la photo correspond à la hauteur du capteur.
             val k = f.camera.imageIntrinsics; val (w, h) = k.imageDimensions; val (fx, fy) = k.focalLength
@@ -332,11 +376,11 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             targetCount = targets.size; targetsAt = eye.copyOf(); buzz(40); return
         }
         val t = nearest() ?: return; val steady = turnSpeed < 0.25 && moveSpeed < 0.25; val on = angleTo(t) < Math.toRadians(6.0)
-        setTip(if (on && !steady) "Ne bougez plus…" else "Amenez le viseur sur un point orange. ${targetCount - targets.size}/$targetCount photos.")
+        setTip(if (on && !steady) "Ne bougez plus…" else "Amenez le viseur sur un point orange, vous pouvez bouger. ${targetCount - targets.size}/$targetCount photos.")
         hold = if (on && steady) hold + dt else 0f
         if (hold > 0.45f && shoot(f)) {
             hold = 0f; targets.remove(t)
-            if (targets.isEmpty()) if (station < stations.size - 1) { toast("Bien ! Allez à l’endroit suivant."); nextStation() } else { setTip("C’est complet. Touchez « Terminer »."); toast("Toutes les photos sont prises.") }
+            if (targets.isEmpty()) if (station < stations.size - 1) { toast("Bien ! Allez à l’endroit suivant."); nextStation() } else { free = true; go(Step.PHOTOS); toast("Tour terminé. Tournez maintenant autour des meubles, ou touchez « Terminer ».") }
         }
     }
 
@@ -393,7 +437,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private fun commit(name: String) {
         val r = JSONObject().put("photos", views(photos, toRoom)).put("depths", views(depths, toRoom))
         if (known != null) { val t = toRoom!!; r.put("roomId", knownId).put("floor", JSONArray()).put("openings", JSONArray()).put("sessionToRoom", JSONObject().put("x", t.x).put("z", t.z).put("rot", t.rot)) }
-        else r.put("name", name).put("height", height).put("floor", JSONArray(corners.map { JSONArray(listOf(it.x, it.z)) })).put("openings", JSONArray(openings.map { JSONObject().put("wall", it.wall).put("kind", it.kind).put("offset", it.offset).put("width", it.width).put("bottom", it.bottom).put("height", it.height) }))
+        else r.put("name", name).put("height", height).put("floor", JSONArray(corners.map { JSONArray(listOf(it.x, it.z)) })).put("openings", JSONArray(openings.map { JSONObject().put("wall", it.wall).put("kind", it.kind).put("offset", it.offset).put("width", it.width).put("bottom", it.bottom).put("height", it.height) })).put("slopes", JSONArray(slopes.map { JSONObject().put("wall", it.wall).put("low", it.low).put("run", it.run) }))
         done.put(r)
         // Écrit dès chaque pièce : une fermeture inattendue ne perd pas les pièces terminées.
         val json = JSONObject(JSONObject().put("method", "arcore").put("setId", setId).put("at", System.currentTimeMillis()).put("replace", replace).put("rooms", done).toString())
@@ -401,7 +445,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     }
     /** La position de référence est conservée : la pièce suivante se place toute seule à côté de la première. */
     private fun nextRoom() {
-        corners = mutableListOf(); openings = mutableListOf(); photos = mutableListOf(); depths = mutableListOf(); targets = mutableListOf(); stations = emptyList(); targetsAt = null; lastDepth = null; ceiling = false
+        corners = mutableListOf(); openings = mutableListOf(); slopes = emptyList(); undo = mutableListOf(); free = false; photos = mutableListOf(); depths = mutableListOf(); targets = mutableListOf(); stations = emptyList(); targetsAt = null; lastDepth = null; ceiling = false
         toast("Passez dans la pièce suivante en gardant le téléphone levé."); go(Step.CORNERS)
     }
     private fun close() { io.shutdown(); io.awaitTermination(20, TimeUnit.SECONDS); runOnUiThread { setResult(RESULT_OK); finish() } }

@@ -48,6 +48,13 @@ export const ask = (title, label, value = '', props = {}) => dialog(title, (clos
   const i = h('input', { value, required: true, ...props });
   return h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); close(i.value.trim()); } }, h('label', {}, label, i), h('div', { class: 'row' }, btn('Annuler', () => close(null)), h('button', { class: 'btn main' }, 'Valider')));
 });
+/** Deux champs de mot de passe qui doivent être identiques. */
+export function newPassword(label) {
+  const make = () => h('input', { type: 'password', autocomplete: 'new-password', minLength: 12, maxLength: 200, required: true }), a = make(), b = make();
+  const check = () => b.setCustomValidity(a.value === b.value ? '' : 'Les deux mots de passe ne sont pas identiques.');
+  a.addEventListener('input', check); b.addEventListener('input', check);
+  return { input: a, fields: [h('label', {}, `${label} (12 caractères minimum)`, a), h('label', {}, 'Confirmez le mot de passe', b)] };
+}
 export const parseMeters = (s) => { const v = Number.parseFloat(String(s).replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null; };
 export const meters = (v) => `${v.toFixed(2).replace('.', ',')} m`;
 export const sqm = (v) => `${v.toFixed(1).replace('.', ',')} m²`;

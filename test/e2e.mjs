@@ -25,17 +25,27 @@ try {
   const page = await browser.newPage(); watch(page, 'site');
   await page.goto(base);
   await click(page, 'Créer un compte');
-  await page.type('input[type=email]', 'test@exemple.fr'); await page.type('input[type=password]', 'une phrase de passe 42');
+  await page.type('input[type=email]', 'test@exemple.fr'); const pw = await page.$$('input[type=password]'); assert.equal(pw.length, 2, 'confirmation du mot de passe');
+  await pw[0].type('une phrase de passe 42'); await pw[1].type('une phrase de passe 4');
   await page.click('input[type=checkbox]'); await click(page, 'Créer mon compte');
+  assert.equal(await pw[1].evaluate((e) => e.checkValidity()), false, 'mots de passe différents refusés'); await pw[1].type('2'); await click(page, 'Créer mon compte');
   await click(page, 'Créer un projet de démonstration'); step('compte créé, démo lancée');
   await page.waitForSelector('.plan', { timeout: 45000 }); step('démo enregistrée'); await shot(page, '1-plan');
   const plan = await page.$eval('.plan', (e) => e.textContent);
-  assert.match(plan, /Salon20,0 m²/); assert.match(plan, /Chambre11,2 m²/);
+  assert.match(plan, /Salon20,0 m²/); assert.match(plan, /Chambre11,2 m²/); assert.match(plan, /Combles14,4 m²/);
   const url = page.url(), id = url.split('/').pop();
 
   await click(page, 'Visiter en 3D'); await ready(page); step('modèle 3D construit'); await shot(page, '2-maquette');
   const model = await page.evaluate(() => window.__viewer.groups.map((g) => ({ tris: g.userData.furniture?.geometry.attributes.position.count / 3 || 0, missing: g.userData.missing })));
   assert.ok(model.every((m) => m.tris > 2000 && !m.missing), JSON.stringify(model));
+  // Poutre des combles (4 m × 20 × 20 cm, sous-face à 1,95 m) : part de sa longueur réellement reconstruite.
+  const beam = await page.evaluate(() => {
+    const g = window.__viewer.groups.find((k) => k.userData.room.name === 'Combles'), p = g.userData.furniture.geometry.attributes.position, seen = new Set(); let lo = 9, hi = 0;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) > 1.8 && Math.abs(p.getZ(i)) < 0.25) { seen.add(Math.round(p.getX(i) / 0.1)); lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i)); }
+    return { length: seen.size * 0.1, lo, hi };
+  });
+  step(`poutre reconstruite sur ${beam.length.toFixed(1)} m (réel 4,0 m), sous-face à ${beam.lo.toFixed(2)} m (réel 1,95 m)`);
+  assert.ok(beam.length > 3.4 && Math.abs(beam.lo - 1.95) < 0.08, JSON.stringify(beam));
   await click(page, 'Visite'); await new Promise((r) => setTimeout(r, 300)); await shot(page, '3-visite');
   // Fidélité : au point de vue, l'image rendue doit ressembler à la photo d'origine.
   const err = await page.evaluate(async () => {
@@ -69,6 +79,11 @@ try {
   const glb = await page.evaluate(async () => (await window.__viewer.exportGlb()).size); assert.ok(glb > 100000); step(`export GLB : ${(glb / 1e6).toFixed(1)} Mo`);
 
   const share = await page.evaluate(async (pid) => (await (await fetch(`/api/projects/${pid}/shares`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"days":7}' })).json()).token, id);
+  // Plafond modifiable à la main, et retour à l'état initial.
+  await page.goto(url); await page.waitForSelector('.plan');
+  await page.$$eval('.plan .room', (e) => { const p = e.at(-1), o = { bubbles: true, pointerId: 1 }; try { p.dispatchEvent(new PointerEvent('pointerdown', o)); } catch { /* capture du pointeur simulé */ } });
+  await click(page, 'Plafond'); await page.waitForSelector('dialog .card'); await shot(page, '8-plafond');
+  assert.equal(await page.$$eval('dialog .card', (e) => e.length), 2); await click(page, 'Annuler', 'dialog button');
   await page.goto('about:blank');
 
   // En parallèle : visite partagée en VR (casque simulé, sans compte) et capture par capteurs sur « téléphone ».
@@ -98,14 +113,19 @@ try {
     const mark = async (...a) => { await aim(...a); await new Promise((r) => setTimeout(r, 120)); await click(p, 'Marquer'); await new Promise((r) => setTimeout(r, 120)); };
     await mark(0, 0, 0); await mark(0, 2.5, 0); await mark(4, 0, 0); await mark(4, 0, 3); await mark(0, 0, 3);
     await shot(p, '5-capteurs'); await click(p, 'Terminer le tour');
-    await click(p, 'Porte'); await mark(1, 0, 0); await mark(1.9, 2.05, 0); await click(p, 'Continuer');
+    await click(p, 'Porte'); await mark(1, 0, 0); await aim(1.9, 2.05, 0); await new Promise((r) => setTimeout(r, 200)); await shot(p, '5b-ouverture'); await mark(1.9, 2.05, 0);
+    await click(p, 'Passer aux photos'); await click(p, 'Retour'); // un passage trop rapide se rattrape
+    await click(p, 'Fenêtre'); await mark(2.5, 1, 0); await mark(3.5, 2, 0); await click(p, 'Annuler le dernier');
+    // Toit : pied à 1,2 m sur le mur x = 4, sommet à 2,5 m et 1,5 m du mur, visé sur le mur du fond.
+    await click(p, 'Toit en pente'); await mark(4, 1.2, 1.5); await aim(2.5, 2.5, 3); await new Promise((r) => setTimeout(r, 200)); await shot(p, '5c-pente'); await mark(2.5, 2.5, 3); await click(p, 'Passer aux photos');
     for (let i = 0; i < 4; i++) { const a = (i * Math.PI) / 2; await aim(me[0] + Math.sin(a), me[1], me[2] - Math.cos(a)); await new Promise((r) => setTimeout(r, 100)); await click(p, 'Photo ici'); await new Promise((r) => setTimeout(r, 500)); }
     await shot(p, '6-photos'); await click(p, 'Terminer'); await p.waitForSelector('.plan');
     const doc = await p.evaluate(async (pid) => (await (await fetch(`/api/projects/${pid}`)).json()).doc, id), r = doc.rooms.find((q) => q.name === 'Bureau');
     const xs = r.floor.map((q) => q[0]), zs = r.floor.map((q) => q[1]), L = [Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
     step(`capteurs : pièce relevée ${L.map((v) => v.toFixed(2)).join(' × ')} × ${r.height.toFixed(2)} m (réel 4 × 3 × 2,50), ${r.photos.length} photos`);
     assert.ok(Math.abs(L[0] - 4) < 0.05 && Math.abs(L[1] - 3) < 0.05 && Math.abs(r.height - 2.5) < 0.03); assert.ok(r.photos.length >= 4);
-    assert.ok(Math.abs(r.openings[0].width - 0.9) < 0.05); await shot(p, '7-plan-telephone'); await p.close();
+    assert.equal(r.openings.length, 1); assert.ok(Math.abs(r.openings[0].width - 0.9) < 0.05);
+    const [sl] = r.slopes; assert.ok(sl && Math.abs(sl.low - 1.2) < 0.04 && Math.abs(sl.run - 1.5) < 0.05, JSON.stringify(r.slopes)); await shot(p, '7-plan-telephone'); await p.close();
   };
   const res = await Promise.allSettled([vr(), phone()]);
   for (const r of res) if (r.status === 'rejected') throw r.reason;

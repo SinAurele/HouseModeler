@@ -55,15 +55,16 @@ export function isSimple(p) {
   return true;
 }
 
-/** Remet le polygone dans le sens canonique ; les ouvertures suivent leur mur. */
-export function canonical(floor, openings = []) {
-  if (signedArea(floor) >= 0) return { floor, openings };
-  const n = floor.length;
+/** Remet le polygone dans le sens canonique ; les ouvertures et les pentes suivent leur mur. */
+export function canonical(floor, openings = [], slopes = []) {
+  if (signedArea(floor) >= 0) return { floor, openings, slopes };
+  const n = floor.length, wall = (i) => (((n - 2 - i) % n) + n) % n;
   return {
     floor: floor.slice().reverse(),
+    slopes: slopes.map((s) => ({ ...s, wall: wall(s.wall) })),
     openings: openings.map((o) => ({
       ...o,
-      wall: (((n - 2 - o.wall) % n) + n) % n,
+      wall: wall(o.wall),
       offset: dist(floor[o.wall], floor[(o.wall + 1) % n]) - o.offset - o.width,
     })),
   };
@@ -147,6 +148,7 @@ export function scaleRoom(room, k) {
     ...room,
     floor: room.floor.map((p) => p.map((v) => v * k)),
     height: room.height * k,
+    slopes: (room.slopes ?? []).map((s) => ({ ...s, low: s.low * k, run: s.run * k })),
     openings: room.openings.map((o) => ({ ...o, offset: o.offset * k, width: o.width * k, bottom: o.bottom * k, height: o.height * k })),
     photos: room.photos.map(pose),
     depths: room.depths.map((d) => ({ ...pose(d), scale: (d.scale ?? 1) * k })),
