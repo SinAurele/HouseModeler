@@ -44,7 +44,7 @@ class AppTest {
             assertEquals("true", eval(s, "document.querySelector('.plan').textContent.includes('Salon')"))
             waitFor(s, tap("Visiter en 3D"), 10)
             waitFor(s, "!!document.querySelector('.full[data-ready]')", 240); Thread.sleep(1500); shot("3-maquette")
-            assertEquals("\"0,0\"", eval(s, "window.__viewer.groups.map(g=>g.userData.missing).join()"))
+            assertEquals("\"0,0,0\"", eval(s, "window.__viewer.groups.map(g=>g.userData.missing).join()"))
         }
     }
     @Test fun stockageEtCapture() {
