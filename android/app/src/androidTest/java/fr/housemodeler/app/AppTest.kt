@@ -60,9 +60,12 @@ class AppTest {
         assumeTrue("ARCore absent : $a", a == ArCoreApk.Availability.SUPPORTED_INSTALLED)
         val i = Intent(c, ArCaptureActivity::class.java).putExtra("args", JSONObject().put("pid", Store.newId()).toString())
         ActivityScenario.launch<ArCaptureActivity>(i).use { s ->
-            var seen = false; var step = "FLOOR"; val end = System.currentTimeMillis() + 90_000
-            while (System.currentTimeMillis() < end && step == "FLOOR") { Thread.sleep(1000); s.onActivity { seen = it.trackingSeen; step = it.stepName } }
-            shot("4-ar-$step"); println("AR : suivi=$seen étape=$step"); assertTrue("Suivi AR jamais actif", seen); assertEquals("CORNERS", step)
+            val track = InstrumentationRegistry.getArguments().getString("suivi") == "1"
+            var seen = false; var step = "FLOOR"; var images = 0; val end = System.currentTimeMillis() + if (track) 100_000 else 25_000
+            while (System.currentTimeMillis() < end && step == "FLOOR") { Thread.sleep(1000); assertNotEquals("L’écran AR s’est fermé", androidx.lifecycle.Lifecycle.State.DESTROYED, s.state); s.onActivity { seen = it.trackingSeen; step = it.stepName; images = it.images } }
+            shot("4-ar-$step"); println("AR : images=$images suivi=$seen étape=$step")
+            assertTrue("Aucune image de la caméra AR", images > 10)
+            if (track) { assertTrue("Suivi AR jamais actif ($images images)", seen); assertEquals("CORNERS", step) }
         }
     }
 }

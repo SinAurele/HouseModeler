@@ -69,6 +69,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     // --- État du relevé (fil OpenGL) ---
     @Volatile var trackingSeen = false; private set
     @Volatile var stepName = "FLOOR"; private set
+    @Volatile var images = 0; private set
     private var step = Step.FLOOR; private var origin: Anchor? = null; private var floorSince = 0L
     private var corners = mutableListOf<P2>(); private var height = 2.5; private var ceiling = false
     private var openings = mutableListOf<Opening>(); private var kind = "door"; private var first: WallHit? = null
@@ -180,7 +181,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
         try {
             if (geometryChanged) { s.setDisplayGeometry(@Suppress("DEPRECATION") windowManager.defaultDisplay.rotation, viewW, viewH); geometryChanged = false }
             s.setCameraTextureName(background.texture)
-            val f = s.update(); background.draw(f); process(s, f)
+            val f = s.update(); background.draw(f); if (f.timestamp != 0L) images++; process(s, f)
         } catch (e: CameraNotAvailableException) { Log.w(TAG, e) } catch (e: Exception) { Log.e(TAG, "Image ignorée", e) }
     }
 
