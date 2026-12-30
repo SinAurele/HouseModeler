@@ -57,7 +57,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private class View3(val json: JSONObject, val p: DoubleArray, val q: DoubleArray)
     private class UserError(m: String) : Exception(m)
 
-    private lateinit var gl: GLSurfaceView; private lateinit var overlay: OverlayView
+    private lateinit var gl: GLSurfaceView; private lateinit var hud: OverlayView
     private lateinit var title: TextView; private lateinit var help: TextView; private lateinit var buttons: LinearLayout
     private lateinit var store: Store; private lateinit var pid: String
     private var known: List<P2>? = null; private var knownId: String? = null; private var replace = false
@@ -101,7 +101,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private fun round(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(12).toFloat() }
     private fun buildUi() {
         gl = GLSurfaceView(this).apply { preserveEGLContextOnPause = true; setEGLContextClientVersion(2); setEGLConfigChooser(8, 8, 8, 8, 16, 0); setRenderer(this@ArCaptureActivity); renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY }
-        overlay = OverlayView(this)
+        hud = OverlayView(this)
         title = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; setTypeface(typeface, android.graphics.Typeface.BOLD) }
         help = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val guide = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = round(0xE00B1A2B.toInt()); setPadding(dp(14), dp(10), dp(14), dp(10)); addView(title); addView(help) }
@@ -110,7 +110,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             addView(guide, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { setMargins(dp(12), dp(12), dp(12), 0) })
             addView(buttons, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(8), 0, dp(8), dp(12)) })
         }
-        val root = FrameLayout(this).apply { addView(gl); addView(overlay); addView(ui) }
+        val root = FrameLayout(this).apply { addView(gl); addView(hud); addView(ui) }
         ViewCompat.setOnApplyWindowInsetsListener(ui) { v, i -> val b = i.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()); v.setPadding(b.left, b.top, b.right, b.bottom); i }
         setContentView(root)
     }
@@ -240,7 +240,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
         val aligned = known == null || toRoom != null; val inSession = if (known == null) corners.toList() else if (aligned) known!!.map(toRoom!!.inverse()::apply) else emptyList()
         val closed = step !in listOf(Step.CORNERS, Step.HEIGHT); val at = targetsAt
         val pts = if (at != null && step == Step.PHOTOS) targets.map { t -> DoubleArray(3) { eye[it] + t[it] * 2 } } else emptyList()
-        overlay.scene = if (step == Step.ALIGN) Scene(FloatArray(16), known!!, true, blink = known!![(alignFrom + align.size) % known!!.size], label = label, look = null)
+        hud.scene = if (step == Step.ALIGN) Scene(FloatArray(16), known!!, true, blink = known!![(alignFrom + align.size) % known!!.size], label = label, look = null)
         else Scene(mvp, inSession, closed, height, corners.size > 1 || closed, aim, if (ceiling) height else 0.0, snapped, label, pts, nearest()?.let { t -> DoubleArray(3) { eye[it] + t[it] * 2 } }, hold / 0.45f, if (step == Step.PHOTOS) stations else emptyList(), if (targetsAt == null) station else -1, me, P2(dir[0], dir[2]), null, openings.toList())
     }
 
@@ -345,7 +345,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             photos += entry(id, w, h, f.camera.imageIntrinsics, 1.0, 1.0, f.camera.pose)
             io.execute { runCatching { store.write(store.file(pid, id)) { o -> YuvImage(data, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 90, o) } }.onFailure { e -> Log.e(TAG, "Photo", e); toast("Espace de stockage insuffisant ?") } }
         }
-        buzz(60); runOnUiThread { overlay.alpha = 0.2f; overlay.animate().alpha(1f).setDuration(200).start() }
+        buzz(60); runOnUiThread { hud.alpha = 0.2f; hud.animate().alpha(1f).setDuration(200).start() }
         return true
     }
     private fun nv21(img: Image): ByteArray {
