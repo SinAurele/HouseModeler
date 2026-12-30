@@ -5,7 +5,10 @@ cd "$(dirname "$0")/.."
 [ -f .env ] && { echo "Un fichier .env existe déjà : test annulé pour ne pas y toucher."; exit 1; }
 trap 'docker compose logs --tail 40; docker compose down -v; rm -f .env' EXIT
 echo DOMAIN=localhost > .env
-docker compose up -d --build --wait --wait-timeout 90
+docker compose build
+up() { docker compose up -d --wait --wait-timeout 90; }
+# Le port 443 est parfois encore occupé au démarrage de la machine de test : on l'affiche et on réessaie une fois.
+up || { sudo ss -ltnp 'sport = :443' || true; docker compose down; sleep 10; up; }
 J='Content-Type: application/json'; U=https://localhost
 for _ in $(seq 20); do curl -sk $U/healthz | grep -q ok && break; sleep 1; done
 curl -skf $U/ | grep -q HouseModeler

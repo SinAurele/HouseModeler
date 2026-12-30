@@ -1,11 +1,11 @@
 """Pilote le téléphone virtuel : lit les consignes « DRIVE x y z cap inclinaison durée » dans logcat et les exécute par gRPC."""
 import math, re, subprocess, sys, tempfile, time, os
 from grpc_tools import protoc
-import grpc
+import grpc, grpc_tools
 
 home, out = os.environ["ANDROID_HOME"], tempfile.mkdtemp()
 lib = f"{home}/emulator/lib"
-assert protoc.main(["", f"-I{lib}", f"--python_out={out}", f"--grpc_python_out={out}", f"{lib}/emulator_controller.proto"]) == 0
+assert protoc.main(["", f"-I{lib}", f"-I{os.path.dirname(grpc_tools.__file__)}/_proto", f"--python_out={out}", f"--grpc_python_out={out}", f"{lib}/emulator_controller.proto"]) == 0
 sys.path.insert(0, out)
 import emulator_controller_pb2 as pb, emulator_controller_pb2_grpc as rpc
 emu = rpc.EmulatorControllerStub(grpc.insecure_channel("localhost:8556"))
