@@ -35,6 +35,13 @@ Si un port est occupé, le suivant est utilisé : fiez-vous à l'adresse affich�
 
 Pour le casque et l'iPhone, le certificat est un certificat de test : le navigateur affiche un avertissement à accepter. Au premier lancement, autorisez Node.js dans le pare-feu Windows pour les réseaux privés.
 
+### Mettre à jour
+
+- **Application** : « Mon compte », puis « Rechercher une mise à jour ». La nouvelle version est téléchargée depuis GitHub, vérifiée, puis Android demande de confirmer.
+- **Site sur un PC** : `npm run update`, puis relancez `npm start`. Vos données sont sauvegardées avant, dans `data/backups`.
+
+Le propriétaire du dépôt doit d'abord avoir créé une clé de signature stable avec `scripts/creer-cle-signature.ps1`. Sans elle, Android refuse d'installer une version par-dessus l'autre.
+
 ## Relever une pièce
 
 1. **Sol** : l'application le détecte pendant que vous balayez la pièce.

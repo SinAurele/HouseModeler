@@ -3,7 +3,11 @@ package fr.housemodeler.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -18,6 +22,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
@@ -41,6 +46,16 @@ class MainActivity : ComponentActivity() {
     private val worker = Executors.newFixedThreadPool(4)
     private var webCamera: PermissionRequest? = null
     private var export: ((Uri) -> Unit)? = null
+    /** Réponse d'Android à une demande de mise à jour. Récepteur interne : aucune autre application ne peut l'appeler. */
+    private val updates = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> @Suppress("DEPRECATION") i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { startActivity(it) }
+                PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {}
+                else -> toast("Mise à jour refusée par Android ($status). ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()}")
+            }
+        }
+    }
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> webCamera?.let { if (ok) it.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else it.deny() }; webCamera = null }
     private val saveAs = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -58,6 +73,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         store = Store(this); net = Net(this, store)
         worker.execute { store.prune() }
+        ContextCompat.registerReceiver(this, updates, IntentFilter(Updater.ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
         ArCoreApk.getInstance().checkAvailability(this) // lance la vérification en arrière-plan
         val csp = mapOf("Content-Security-Policy" to "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'", "X-Content-Type-Options" to "nosniff")
         val loader = WebViewAssetLoader.Builder().setDomain(host)
@@ -98,7 +114,7 @@ class MainActivity : ComponentActivity() {
         })
     }
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); web.url?.substringAfter('#', "")?.let { if (it.isNotEmpty()) out.putString("hash", "#$it") } }
-    override fun onDestroy() { worker.shutdown(); web.destroy(); super.onDestroy() }
+    override fun onDestroy() { unregisterReceiver(updates); worker.shutdown(); web.destroy(); super.onDestroy() }
 
     private fun js(fn: String, vararg args: String) = runOnUiThread { web.evaluateJavascript("$fn && $fn(${args.joinToString(",") { JSONObject.quote(it) }})", null) }
     private fun toast(t: String) = runOnUiThread { android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_LONG).show() }
@@ -121,6 +137,8 @@ class MainActivity : ComponentActivity() {
         private fun handle(m: String, a: JSONObject): String {
             when (m) {
                 "info" -> return info()
+                "checkUpdate" -> return Updater(this@MainActivity).check()
+                "installUpdate" -> Updater(this@MainActivity).install()
                 "setServer" -> net.setServer(a.getString("url"))
                 "request" -> return net.request(a.getString("method"), a.getString("path"), if (a.isNull("body")) null else a.getString("body"))
                 "upload" -> net.upload(a.getString("pid"), a.getString("fid"), a.getString("kind"))

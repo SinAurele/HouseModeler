@@ -50,6 +50,8 @@ export const native = {
   native: true,
   request: (method, path, { body } = {}) => call('request', { method, path, body: body ? JSON.stringify(body) : null }),
   info: () => call('info'),
+  checkUpdate: () => call('checkUpdate'),
+  installUpdate: () => call('installUpdate'),
   setServer: (url) => call('setServer', { url }),
   list: async () => (await call('list')).map((p) => ({ ...p, rooms: p.rooms ?? 0 })),
   get: (id) => call('get', { id }),

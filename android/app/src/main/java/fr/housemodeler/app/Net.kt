@@ -115,3 +115,64 @@ class Net(context: Context, private val store: Store) {
         run(open("GET", "/api/projects/${Store.check(pid)}/files/${Store.check(fid)}")) { c -> store.write(target) { out -> c.inputStream.use { it.copyTo(out) } } }
     }
 }
+
+/**
+ * Mise à jour de l'application depuis les versions publiées sur GitHub. Rien n'est contacté sans action de l'utilisateur.
+ * L'APK n'est proposé à Android que si son empreinte et sa signature sont celles attendues.
+ */
+class Updater(private val ctx: Context) {
+    companion object {
+        const val LATEST = "https://api.github.com/repos/SinAurele/HouseModeler/releases/latest"
+        const val ACTION = "fr.housemodeler.app.UPDATE_STATUS"
+        private fun parts(v: String) = v.trim().removePrefix("v").substringBefore('-').split(".").map { it.toIntOrNull() ?: 0 }
+        fun newer(latest: String, current: String): Boolean {
+            val a = parts(latest); val b = parts(current)
+            for (i in 0 until maxOf(a.size, b.size)) { val d = a.getOrElse(i) { 0 } - b.getOrElse(i) { 0 }; if (d != 0) return d > 0 }
+            return false
+        }
+    }
+    private val current: String get() = ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
+
+    private fun <T> get(url: String, read: (java.io.InputStream) -> T): T {
+        require(url.startsWith("https://")) { "Adresse refusée" }
+        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 60_000; setRequestProperty("User-Agent", "HouseModeler") }
+        try {
+            val code = try { c.responseCode } catch (e: IOException) { throw IOException("GitHub est injoignable. Vérifiez la connexion.") }
+            if (code != 200) throw IOException(if (code == 403 || code == 429) "GitHub limite les demandes : réessayez dans une heure." else "GitHub a répondu par une erreur ($code).")
+            return c.inputStream.use(read)
+        } finally { c.disconnect() }
+    }
+    private fun release(): Pair<String, JSONObject> {
+        val r = JSONObject(get(LATEST) { it.readBytes().decodeToString() }); val l = r.getJSONArray("assets")
+        val apk = (0 until l.length()).map { l.getJSONObject(it) }.firstOrNull { it.getString("name") == "HouseModeler.apk" } ?: throw IOException("Cette version ne contient pas d'application Android.")
+        return r.getString("tag_name") to apk
+    }
+    fun check(): String { val (tag, apk) = release(); return JSONObject().put("current", current).put("latest", tag.removePrefix("v")).put("newer", newer(tag, current)).put("size", apk.optLong("size")).toString() }
+
+    private fun signers(i: android.content.pm.PackageInfo?): Set<String>? =
+        if (android.os.Build.VERSION.SDK_INT < 28) null else i?.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet()
+
+    /** Télécharge, vérifie, puis demande l'installation à Android, qui affiche sa propre confirmation. */
+    fun install() {
+        val (tag, apk) = release(); if (!newer(tag, current)) throw IOException("L'application est déjà à jour.")
+        val f = File(ctx.cacheDir, "mise-a-jour.apk")
+        try {
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
+            get(apk.getString("browser_download_url")) { i -> java.security.DigestInputStream(i, sha).use { d -> f.outputStream().use { d.copyTo(it) } } }
+            val want = apk.optString("digest").removePrefix("sha256:")
+            if (sha.digest().joinToString("") { "%02x".format(it) } != want) throw IOException("Le fichier téléchargé est abîmé. Réessayez.")
+            val pm = ctx.packageManager; val flag = if (android.os.Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else 0
+            val next = pm.getPackageArchiveInfo(f.path, flag)
+            if (next?.packageName != ctx.packageName) throw IOException("Le fichier téléchargé n'est pas HouseModeler.")
+            val a = signers(next); val b = signers(pm.getPackageInfo(ctx.packageName, flag))
+            if (a != null && b != null && a != b) throw IOException("Cette version est signée avec une autre clé : Android ne peut pas l'installer par-dessus. Synchronisez ou exportez vos projets, désinstallez l'application, puis installez la nouvelle depuis GitHub.")
+            val pi = pm.packageInstaller
+            val id = pi.createSession(android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply { setAppPackageName(ctx.packageName) })
+            pi.openSession(id).use { s ->
+                s.openWrite("app", 0, f.length()).use { o -> f.inputStream().use { it.copyTo(o) }; s.fsync(o) }
+                val mutable = if (android.os.Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0
+                s.commit(android.app.PendingIntent.getBroadcast(ctx, id, android.content.Intent(ACTION).setPackage(ctx.packageName), android.app.PendingIntent.FLAG_UPDATE_CURRENT or mutable).intentSender)
+            }
+        } finally { f.delete() }
+    }
+}

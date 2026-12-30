@@ -32,6 +32,10 @@ Le logiciel aide à respecter la loi mais ne la garantit pas à lui seul. Avant 
 
 L'intérieur d'un logement relève de la vie privée : l'accord de l'occupant est nécessaire avant de photographier et de partager.
 
+## Mises à jour
+
+L'application ne contacte GitHub que si l'on touche « Rechercher une mise à jour » : GitHub reçoit alors l'adresse IP du téléphone, mais aucune donnée du compte ni des projets. L'empreinte et la signature du fichier sont vérifiées avant l'installation.
+
 ## Signaler une faille
 
 Utilisez l'onglet *Security* du dépôt GitHub (signalement privé) plutôt qu'une issue publique.

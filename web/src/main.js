@@ -97,11 +97,18 @@ async function account() {
       h('div', { class: 'card stack' }, h('label', {}, 'Adresse du serveur', url), h('p', { class: 'muted' }, 'Serveur de test sur votre PC : http://192.168.x.x:8420 (même Wi-Fi). Ailleurs, https est obligatoire.'), btn(config.server ? 'Modifier' : 'Enregistrer', async () => { await native.setServer(url.value.trim()); toast('Serveur enregistré'); await account(); })),
       config.server && !config.email && authForm(account),
       user?.error && h('p', { class: 'bad-text' }, user.error.message),
-      user && accountCards(user, account), footer())));
+      user && accountCards(user, account), updateCard(), footer())));
   }
   if (!me) return authPage();
   show(bar('Mon compte', '#/'), page(h('div', { class: 'stack' }, accountCards(me, reload), footer())));
 }
+const updateCard = () => h('div', { class: 'card stack' }, h('h2', {}, 'Mise à jour'), h('p', { class: 'muted' }, 'Cherche la dernière version publiée sur GitHub. Vos projets sont conservés.'), h('div', {}, btn('Rechercher une mise à jour', async () => {
+  const u = await native.checkUpdate();
+  if (!u.newer) return toast(`Vous avez la dernière version (${u.current}).`);
+  if (!await confirmBox(`Version ${u.latest} disponible`, `Vous avez la ${u.current}. Téléchargement : ${(u.size / 1048576).toFixed(1).replace('.', ',')} Mo. Android vous demandera de confirmer l’installation.`, 'Mettre à jour', false)) return;
+  toast('Téléchargement en cours…');
+  await native.installUpdate();
+}, { ico: 'down' })));
 function accountCards(user, reload) {
   const out = async () => { await backend.request('POST', '/api/auth/logout').catch((e) => { if (e.status !== 401) throw e; }); me = null; app ? await account() : go('#/'); };
   if (user.error) return h('div', { class: 'card' }, btn('Se déconnecter', out));
