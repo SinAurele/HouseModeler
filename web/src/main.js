@@ -47,7 +47,7 @@ async function demo() {
 }
 function loader(text) {
   const p = h('progress', { max: 1, value: 0 }), t = h('span', { role: 'status' }, text);
-  return { el: h('div', { class: 'load' }, t, p), set: (v, s) => { p.value = v; if (s) t.textContent = s; } };
+  return { el: h('div', { class: 'load' }, t, p), set: (v, s) => { if (Number.isFinite(v)) p.value = v; if (s) t.textContent = s; } };
 }
 
 // --- Connexion ---
@@ -81,7 +81,7 @@ async function sync() {
   config = await native.info();
   if (!config.server || !config.email) { toast('Connectez-vous à un serveur pour synchroniser.'); return go('#/account'); }
   const load = loader('Synchronisation'); load.el.classList.add('full'); root.append(load.el);
-  try { await syncAll((t) => load.set(undefined, t)); toast('Projets synchronisés'); } finally { load.el.remove(); }
+  try { await syncAll((v, t) => load.set(v, t)); toast('Projets synchronisés'); } finally { load.el.remove(); }
   route();
 }
 

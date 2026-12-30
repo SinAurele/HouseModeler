@@ -127,7 +127,39 @@ try {
     assert.equal(r.openings.length, 1); assert.ok(Math.abs(r.openings[0].width - 0.9) < 0.05);
     const [sl] = r.slopes; assert.ok(sl && Math.abs(sl.low - 1.2) < 0.04 && Math.abs(sl.run - 1.5) < 0.05, JSON.stringify(r.slopes)); await shot(p, '7-plan-telephone'); await p.close();
   };
-  const res = await Promise.allSettled([vr(), phone()]);
+  // Bouton « Synchroniser » de l'application : pont Android remplacé par une mémoire, vrai serveur.
+  const appSync = async () => {
+    const p = await browser.newPage(); watch(p, 'synchronisation');
+    await p.evaluateOnNewDocument((src) => {
+      const docs = new Map(), files = new Map(), json = (r) => r.json().then((j) => { if (!r.ok) throw j; return j; });
+      const on = {
+        info: async () => ({ server: location.origin, email: 'test@exemple.fr', arcore: false }), takeCaptures: async () => [],
+        list: async () => {
+          if (!docs.size) { // projet présent seulement sur le téléphone, tiré de la démo
+            const { doc } = await json(await fetch(`/api/projects/${src}`)), r = doc.rooms[0]; r.photos.splice(3); r.depths.splice(3);
+            for (const f of [...r.photos, ...r.depths]) files.set(f.id, await (await fetch(`/api/projects/${src}/files/${f.id}`)).blob());
+            docs.set('telephone0001', { ...doc, name: 'Téléphone', rooms: [r] });
+          }
+          return [...docs].map(([id, d]) => ({ id, name: d.name, rooms: d.rooms.length, updatedAt: d.updatedAt }));
+        },
+        get: async ({ id }) => { if (!docs.has(id)) throw { error: 'Projet introuvable' }; return structuredClone(docs.get(id)); },
+        save: async ({ id, doc }) => { docs.set(id, JSON.parse(doc)); return {}; },
+        request: async ({ method, path, body }) => json(await fetch(path, { method, body, headers: body ? { 'Content-Type': 'application/json' } : {} })),
+        hasFiles: async ({ ids }) => ids.filter((f) => files.has(f)),
+        upload: async ({ pid, fid, kind }) => json(await fetch(`/api/projects/${pid}/files/${fid}`, { method: 'PUT', body: files.get(fid), headers: { 'Content-Type': kind === 'jpeg' ? 'image/jpeg' : 'application/octet-stream' } })),
+        download: async ({ pid, fid }) => { files.set(fid, await (await fetch(`/api/projects/${pid}/files/${fid}`)).blob()); return {}; },
+      };
+      window.HMNative = { call: (id, m, a) => on[m](JSON.parse(a)).then((v) => window.__native(id, true, v), (e) => window.__native(id, false, e.error ? e : { error: String(e) })) };
+      window.__phone = docs;
+    }, id);
+    await p.goto(base); await byText(p, '.card strong', 'Téléphone');
+    await (await p.$('button[title=Synchroniser]')).click();
+    await p.waitForFunction(() => /synchronisés|Failed|Erreur|non-finite/i.test(document.querySelector('.toast')?.textContent ?? ''), { timeout: 30000 });
+    assert.equal(await p.$eval('.toast', (e) => e.textContent), 'Projets synchronisés');
+    const r = await p.evaluate(async () => { const d = (await (await fetch('/api/projects/telephone0001')).json()).doc, f = await (await fetch('/api/projects/telephone0001/files')).json(); return { rooms: d.rooms.length, files: f.length, here: window.__phone.size }; });
+    assert.deepEqual(r, { rooms: 1, files: 6, here: 2 }); step('synchronisation depuis l’écran de l’application'); await p.close();
+  };
+  const res = await Promise.allSettled([vr(), phone().then(appSync)]);
   for (const r of res) if (r.status === 'rejected') throw r.reason;
   assert.deepEqual(problems, [], 'erreurs dans la console');
   step('tout est bon');

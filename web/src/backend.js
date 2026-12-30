@@ -105,7 +105,7 @@ export async function syncAll(progress) {
       localStorage.setItem(`sync:${id}`, JSON.stringify({ detached: true }));
       continue;
     }
-    await syncProject(id, known, (a, b) => progress(`Projet ${n}/${ids.size} : fichier ${a}/${b}`));
+    await syncProject(id, known, (a, b) => progress((n - 1 + a / b) / ids.size, `Projet ${n}/${ids.size} : fichier ${a}/${b}`));
   }
 }
 export function hideRemote(id) {
