@@ -45,6 +45,10 @@ class GeoTest {
         assertFalse(Geo.isSimple(listOf(rect[0], rect[2], rect[1], rect[3])))
         assertTrue(Geo.signedArea(Geo.canonical(rect.reversed())) > 0)
     }
+    @Test fun versions() {
+        assertTrue(Updater.newer("v0.2.0", "0.1.0")); assertTrue(Updater.newer("v0.10.0", "0.9.3")); assertTrue(Updater.newer("v1.0", "0.9.9"))
+        assertFalse(Updater.newer("v0.1.0", "0.1.0")); assertFalse(Updater.newer("v0.1", "0.1.0")); assertFalse(Updater.newer("v0.1.9", "0.2.0"))
+    }
     @Test fun adresseServeur() {
         assertEquals("http://192.168.1.10:8080", Net.checkServer("http://192.168.1.10:8080/"))
         assertEquals("https://visite.exemple.fr", Net.checkServer(" https://visite.exemple.fr"))
