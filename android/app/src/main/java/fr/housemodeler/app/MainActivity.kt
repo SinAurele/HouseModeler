@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         store = Store(this); net = Net(this, store)
+        worker.execute { store.prune() }
         ArCoreApk.getInstance().checkAvailability(this) // lance la vérification en arrière-plan
         val csp = mapOf("Content-Security-Policy" to "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'", "X-Content-Type-Options" to "nosniff")
         val loader = WebViewAssetLoader.Builder().setDomain(host)

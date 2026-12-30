@@ -219,7 +219,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             val plane = floorPlane(s, cam.pose.ty())
             if (plane != null && (origin == null || abs(origin!!.pose.ty() - plane.centerPose.ty()) > 0.01f)) {
                 if (floorSince == 0L) floorSince = now
-                if (step == Step.CORNERS || now - floorSince > 800) { origin?.detach(); origin = s.createAnchor(Pose.makeTranslation(plane.centerPose.tx(), plane.centerPose.ty(), plane.centerPose.tz())); depths.clear(); buzz(40); if (step == Step.FLOOR) go(if (known != null) Step.ALIGN else Step.CORNERS) }
+                if (step == Step.CORNERS || now - floorSince > 800) { origin?.detach(); origin = s.createAnchor(Pose.makeTranslation(plane.centerPose.tx(), plane.centerPose.ty(), plane.centerPose.tz())); depths.clear(); if (step == Step.FLOOR) { buzz(40); go(if (known != null) Step.ALIGN else Step.CORNERS) } }
             } else if (step == Step.FLOOR) setTip("Visez le sol et déplacez doucement le téléphone.")
         }
         if (origin == null) return

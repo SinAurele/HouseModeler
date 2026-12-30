@@ -57,6 +57,14 @@ class Store(context: Context) {
     }
     fun doneCapture(pid: String, name: String) { File(pending(pid), "${check(name)}.json").delete() }
 
+    /** Supprime les images de captures abandonnées, inutilisées depuis plus d'un jour. */
+    fun prune(now: Long = System.currentTimeMillis()) {
+        for (d in root.listFiles().orEmpty()) runCatching {
+            val used = File(d, "doc.json").readText() + pending(d.name).listFiles().orEmpty().joinToString { it.readText() }
+            File(d, "files").listFiles().orEmpty().filter { it.lastModified() < now - 86_400_000 && it.name !in used }.forEach { it.delete() }
+        }
+    }
+
     fun zip(pid: String, out: OutputStream) = ZipOutputStream(out).use { z ->
         z.setLevel(1)
         val doc = JSONObject(get(pid))

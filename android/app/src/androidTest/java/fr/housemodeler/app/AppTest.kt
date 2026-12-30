@@ -49,6 +49,8 @@ class AppTest {
         st.putFile(pid, fid, Base64.decode("AAEC", Base64.DEFAULT)); assertEquals(3, st.file(pid, fid).length())
         st.putCapture(pid, fid, JSONObject().put("a", 1)); assertEquals(1, st.captures(pid).length()); st.doneCapture(pid, fid); assertEquals(0, st.captures(pid).length())
         assertThrows(IllegalArgumentException::class.java) { st.file(pid, "../../x") }
+        val used = Store.newId(); st.putFile(pid, used, ByteArray(1)); st.putCapture(pid, Store.newId(), JSONObject().put("id", used))
+        st.prune(System.currentTimeMillis() + 2 * 86_400_000L); assertFalse(st.file(pid, fid).exists()); assertTrue(st.file(pid, used).exists())
         st.remove(pid); assertThrows(IllegalArgumentException::class.java) { st.get(pid) }
     }
     /** Nécessite ARCore : dans l'émulateur, la caméra filme une scène virtuelle parcourue automatiquement. */
