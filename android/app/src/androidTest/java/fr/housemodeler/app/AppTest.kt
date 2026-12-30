@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.graphics.Bitmap
 import android.util.Base64
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,6 +21,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class AppTest {
@@ -53,19 +57,56 @@ class AppTest {
         st.prune(System.currentTimeMillis() + 2 * 86_400_000L); assertFalse(st.file(pid, fid).exists()); assertTrue(st.file(pid, used).exists())
         st.remove(pid); assertThrows(IllegalArgumentException::class.java) { st.get(pid) }
     }
-    /** Nécessite ARCore : dans l'émulateur, la caméra filme une scène virtuelle parcourue automatiquement. */
+    // --- Réalité augmentée ---
+    private var last = DoubleArray(5)
+    /** Déplace le téléphone virtuel (mètres, degrés) ; exécuté par android/drive.py. */
+    private fun drive(x: Double, y: Double, z: Double, yaw: Double, pitch: Double) {
+        val g = doubleArrayOf(x, y, z, yaw, pitch); val t = maxOf(0.5, (0..2).maxOf { abs(g[it] - last[it]) } / 0.25, maxOf(abs(yaw - last[3]), abs(pitch - last[4])) / 25); last = g
+        android.util.Log.i("DRIVE", "GO $x $y $z $yaw $pitch $t"); Thread.sleep((t * 1000).toLong() + 1500)
+    }
+    private fun press(s: ActivityScenario<ArCaptureActivity>, label: String) {
+        var found = false
+        s.onActivity { a -> fun walk(v: View) { if (v is Button && v.text.toString().startsWith(label)) { found = true; v.performClick() } else if (v is ViewGroup) (0 until v.childCount).forEach { walk(v.getChildAt(it)) } }; walk(a.window.decorView) }
+        if (!found) { shot("ar-echec"); fail("Bouton absent : $label") }
+        Thread.sleep(900)
+    }
+    private fun step(s: ActivityScenario<ArCaptureActivity>): String { var r = ""; s.onActivity { r = it.stepName }; return r }
+
+    /**
+     * Relevé complet avec le vrai ARCore. La caméra de l'émulateur filme une pièce virtuelle et le téléphone est déplacé de
+     * distances connues : à orientation constante, les coins marqués doivent être espacés d'autant (1,5 m puis 1 m).
+     */
     @Test fun realiteAugmentee() {
         val c = ApplicationProvider.getApplicationContext<android.content.Context>()
         var a = ArCoreApk.getInstance().checkAvailability(c); repeat(25) { if (a.isTransient) { Thread.sleep(200); a = ArCoreApk.getInstance().checkAvailability(c) } }
         assumeTrue("ARCore absent : $a", a == ArCoreApk.Availability.SUPPORTED_INSTALLED)
-        val i = Intent(c, ArCaptureActivity::class.java).putExtra("args", JSONObject().put("pid", Store.newId()).toString())
-        ActivityScenario.launch<ArCaptureActivity>(i).use { s ->
-            val track = InstrumentationRegistry.getArguments().getString("suivi") == "1"
-            var seen = false; var step = "FLOOR"; var images = 0; val end = System.currentTimeMillis() + if (track) 100_000 else 25_000
-            while (System.currentTimeMillis() < end && step == "FLOOR") { Thread.sleep(1000); assertNotEquals("L’écran AR s’est fermé", androidx.lifecycle.Lifecycle.State.DESTROYED, s.state); s.onActivity { seen = it.trackingSeen; step = it.stepName; images = it.images } }
-            shot("4-ar-$step"); println("AR : images=$images suivi=$seen étape=$step")
-            assertTrue("Aucune image de la caméra AR", images > 10)
-            if (track) { assertTrue("Suivi AR jamais actif ($images images)", seen); assertEquals("CORNERS", step) }
+        val pid = Store.newId(); val st = Store(c)
+        ActivityScenario.launch<ArCaptureActivity>(Intent(c, ArCaptureActivity::class.java).putExtra("args", JSONObject().put("pid", pid).toString())).use { s ->
+            Thread.sleep(3000)
+            for (k in 0 until 6) { if (step(s) != "FLOOR" && k > 1) break; drive(0.4, 0.0, 0.0, 0.0, -35.0); drive(-0.4, 0.0, 0.2, 0.0, -55.0) }
+            shot("ar-1-sol"); assertEquals("Sol non détecté", "CORNERS", step(s))
+            val p = -65.0
+            drive(-0.75, 0.0, 0.5, 0.0, p); press(s, "Marquer"); assertEquals("HEIGHT", step(s)); press(s, "Garder")
+            drive(0.75, 0.0, 0.5, 0.0, p); press(s, "Marquer"); shot("ar-2-coins")
+            drive(0.75, 0.0, -0.5, 0.0, p); press(s, "Marquer")
+            drive(-0.75, 0.0, -0.5, 0.0, p); press(s, "Marquer"); press(s, "Terminer le tour")
+            assertEquals("OPENINGS", step(s)); press(s, "Passer"); assertEquals("PHOTOS", step(s))
+            drive(0.0, 0.0, -0.5, 0.0, p); drive(0.0, 0.0, -0.5, 0.0, 0.0); shot("ar-3-photos") // la première photo part seule
+            for (yaw in listOf(27.0, 54.0, 81.0, 108.0, 81.0, 40.0, 0.0, -27.0, -54.0, -81.0)) drive(0.0, 0.0, -0.5, yaw, 0.0)
+            var auto = 0; s.onActivity { auto = it.photoCount }; println("AR : photos automatiques = $auto")
+            for ((yaw, pitch) in listOf(-60.0 to -40.0, -20.0 to -40.0, 20.0 to -40.0, 60.0 to -40.0, 0.0 to 35.0)) { drive(0.0, 0.0, -0.5, yaw, pitch); press(s, "Photo ici") }
+            press(s, "Terminer"); shot("ar-4-nom")
+            s.onActivity { it.finishRoom("Pièce virtuelle") }
+            val end = System.currentTimeMillis() + 30_000; while (st.captures(pid).length() == 0 && System.currentTimeMillis() < end) Thread.sleep(300)
+            val caps = st.captures(pid); assertEquals(1, caps.length())
+            java.io.File(c.filesDir, "projects/$pid").copyRecursively(java.io.File(c.getExternalFilesDir(null), "capture"), true)
+            val r = caps.getJSONObject(0).getJSONObject("capture").getJSONArray("rooms").getJSONObject(0); val f = r.getJSONArray("floor")
+            val q = (0 until 4).map { P2(f.getJSONArray(it).getDouble(0), f.getJSONArray(it).getDouble(1)) }; val d = (0 until 4).map { q[it].dist(q[(it + 1) % 4]) }
+            val photos = r.getJSONArray("photos"); println("AR : côtés=${d.map { "%.3f".format(it) }} photos=${photos.length()} profondeurs=${r.getJSONArray("depths").length()} caméra à ${"%.2f".format(photos.getJSONObject(0).getJSONArray("p").getDouble(1))} m du sol")
+            for (i in 0 until photos.length()) assertTrue(st.file(pid, photos.getJSONObject(i).getString("id")).length() > 10_000)
+            assertTrue("Déclenchement automatique : $auto", auto >= 3)
+            val long = (0 until 4).filter { d[it] > 1.25 }.map { d[it] }; val short = d - long.toSet()
+            assertEquals(2, long.size); long.forEach { assertEquals(1.5, it, 0.12) }; short.forEach { assertEquals(1.0, it, 0.1) }
         }
     }
 }

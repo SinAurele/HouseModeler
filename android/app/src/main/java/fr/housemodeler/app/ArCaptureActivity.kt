@@ -69,7 +69,8 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     // --- État du relevé (fil OpenGL) ---
     @Volatile var trackingSeen = false; private set
     @Volatile var stepName = "FLOOR"; private set
-    @Volatile var images = 0; private set
+    val photoCount get() = photos.size
+    fun finishRoom(name: String) = gl.queueEvent { commit(name); close() }
     private var step = Step.FLOOR; private var origin: Anchor? = null; private var floorSince = 0L
     private var corners = mutableListOf<P2>(); private var height = 2.5; private var ceiling = false
     private var openings = mutableListOf<Opening>(); private var kind = "door"; private var first: WallHit? = null
@@ -181,7 +182,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
         try {
             if (geometryChanged) { s.setDisplayGeometry(@Suppress("DEPRECATION") windowManager.defaultDisplay.rotation, viewW, viewH); geometryChanged = false }
             s.setCameraTextureName(background.texture)
-            val f = s.update(); background.draw(f); if (f.timestamp != 0L) images++; process(s, f)
+            val f = s.update(); background.draw(f); process(s, f)
         } catch (e: CameraNotAvailableException) { Log.w(TAG, e) } catch (e: Exception) { Log.e(TAG, "Image ignorée", e) }
     }
 
@@ -377,7 +378,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             val name = EditText(this).apply { hint = "Salon, cuisine…"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
             val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(name) }
             AlertDialog.Builder(this).setTitle("Nom de la pièce").setView(box)
-                .setPositiveButton("Terminer") { _, _ -> val n = name.text.toString(); gl.queueEvent { commit(n); close() } }
+                .setPositiveButton("Terminer") { _, _ -> finishRoom(name.text.toString()) }
                 .setNeutralButton("Pièce suivante") { _, _ -> val n = name.text.toString(); gl.queueEvent { commit(n); nextRoom() } }
                 .setNegativeButton("Continuer", null).show()
         }

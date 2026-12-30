@@ -58,24 +58,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: application, api: 34, camera: emulated, display: -no-window }
-          - { suite: ar, api: 30, camera: virtualscene, display: -no-window }
-          - { suite: ar-31, api: 31, camera: virtualscene, display: -no-window }
-          - { suite: ar-scene, api: 33, camera: virtualscene, display: '' }
+          - { suite: application, api: 34, camera: emulated }
+          # Android 12 : dernière image où la caméra virtuelle porte le numéro attendu par ARCore.
+          - { suite: ar, api: 31, camera: virtualscene }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: apk-test, path: apk }
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Services RA pour émulateur
-        if: matrix.suite != 'application'
+        if: matrix.suite == 'ar'
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release download --repo google-ar/arcore-android-sdk --pattern '*x86_for_emulator.apk' --output arcore.apk || echo "ARCore pour émulateur introuvable"
-      - name: Écran virtuel
-        if: matrix.suite == 'ar-scene'
-        run: |
-          sudo apt-get update -q && sudo apt-get install -yq xvfb libxkbfile1 libxcb-cursor0 libxcb-xinerama0 libpulse0 libnss3 > /dev/null
-          Xvfb :9 -screen 0 1280x1600x24 +extension GLX & echo DISPLAY=:9 >> "$GITHUB_ENV"
+        run: gh release download --repo google-ar/arcore-android-sdk --pattern '*x86_for_emulator.apk' --output arcore.apk && pip install -q grpcio-tools
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: '${{ matrix.api }}'
@@ -83,7 +77,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           ram-size: 4096M
-          emulator-options: ${{ matrix.display }} -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back ${{ matrix.camera }}
+          emulator-options: -no-window -grpc 8556 -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back ${{ matrix.camera }}
           script: bash android/emulator-test.sh ${{ matrix.suite }}
       - if: always()
         uses: actions/upload-artifact@v4
