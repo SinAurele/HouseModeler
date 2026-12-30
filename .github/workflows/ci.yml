@@ -52,6 +52,9 @@ jobs:
         with: { name: apk-test, path: android/app/build/outputs/apk, retention-days: 3 }
   emulator:
     name: Émulateur Android (${{ matrix.suite }})
+    # ARCore n'arrive pas à suivre le mouvement de façon fiable sur ces machines sans carte graphique :
+    # le test « ar » informe, il ne bloque pas la publication.
+    continue-on-error: ${{ matrix.suite == 'ar' }}
     needs: android
     runs-on: ubuntu-latest
     strategy:

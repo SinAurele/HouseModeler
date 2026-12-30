@@ -76,6 +76,7 @@ Voir [docs/deploiement.md](docs/deploiement.md). Sécurité et données personne
 
 ## Limites connues
 
+- **Version d'essai** : le relevé en réalité augmentée n'a pas encore été vérifié du début à la fin sur un vrai téléphone, ni la visite VR sur un vrai casque.
 - Pas d'application iPhone native : l'iPhone passe par le site, en mode capteurs.
 - Les murs sont verticaux et le plafond plat : pas de sous-pente ni d'escalier.
 - Les volumes de meubles sont approximatifs ; les surfaces brillantes ou transparentes se reconstruisent mal.

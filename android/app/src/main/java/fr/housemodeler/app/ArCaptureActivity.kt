@@ -70,7 +70,10 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     @Volatile var trackingSeen = false; private set
     @Volatile var stepName = "FLOOR"; private set
     val photoCount get() = photos.size
-    fun finishRoom(name: String) = gl.queueEvent { commit(name); close() }
+    fun finishRoom(name: String) = gl.queueEvent { finishNow(name) }
+    private var finished = false
+    /** Un second appui pendant l’enregistrement est sans effet. */
+    private fun finishNow(name: String) { if (finished) return; finished = true; commit(name); close() }
     private var step = Step.FLOOR; private var origin: Anchor? = null; private var floorSince = 0L
     private var corners = mutableListOf<P2>(); private var height = 2.5; private var ceiling = false
     private var openings = mutableListOf<Opening>(); private var kind = "door"; private var first: WallHit? = null
@@ -180,6 +183,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     override fun onDrawFrame(g: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val s = session ?: return
+        if (finished) return
         try {
             if (geometryChanged) { s.setDisplayGeometry(@Suppress("DEPRECATION") windowManager.defaultDisplay.rotation, viewW, viewH); geometryChanged = false }
             s.setCameraTextureName(background.texture)
@@ -268,7 +272,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
                 show(if (n == 0) "Premier coin" else "Coin ${n + 1}", if (n >= 3) "Continuez le tour. Au dernier coin, touchez « Terminer le tour »." else if (ceiling) "Visez l’angle des murs au plafond, puis marquez." else "Visez l’angle des murs au ras du sol, puis marquez.",
                     (if (n > 0) "Annuler le coin" to { corners.removeAt(corners.lastIndex); go(Step.CORNERS) } else "Quitter" to { runOnUiThread { quit() } }), "*Marquer" to ::mark,
                     if (n > 0) (if (ceiling) "Viser au sol" else "Viser au plafond") to { ceiling = !ceiling; go(Step.CORNERS) } else null, if (n >= 3) "Terminer le tour" to ::closeLoop else null) }
-            Step.HEIGHT -> show("Hauteur du plafond", "Levez le téléphone vers l’angle du plafond, juste au-dessus de ce coin.", "Garder 2,50 m" to { height = 2.5; go(Step.CORNERS) }, "*Marquer" to ::mark)
+            Step.HEIGHT -> show("Hauteur du plafond", "Levez le téléphone vers l’angle du plafond, juste au-dessus de ce coin.", "Garder %.2f m".format(height) to { go(Step.CORNERS) }, "*Marquer" to ::mark)
             Step.OPENINGS -> show("Portes et fenêtres", "Facultatif : choisissez un type, puis visez deux angles opposés.", "Porte" to { open("door") }, "Fenêtre" to { open("window") }, "Passage" to { open("passage") }, (if (openings.isEmpty()) "*Passer" else "*Continuer") to ::startPhotos)
             Step.OPENING -> show(if (first == null) "Premier angle" else "Angle opposé", if (first == null) "Visez un angle du bas de l’ouverture." else "Visez l’angle opposé, en haut.", "Annuler" to { go(Step.OPENINGS) }, "*Marquer" to ::mark)
             Step.ALIGN -> show(if (align.isEmpty()) "Repérage dans la pièce" else "Second coin", "Visez au sol le coin clignotant sur le plan, puis marquez.", "Autre coin" to { alignFrom = (alignFrom + 1) % known!!.size; align.clear(); go(Step.ALIGN) }, "*Marquer" to ::mark)
@@ -298,7 +302,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
                 val p = aim ?: throw UserError("Visez plus bas, vers l’angle au sol")
                 if (corners.isNotEmpty() && p.dist(corners.last()) < 0.08) throw UserError("Ce coin est déjà marqué")
                 if (corners.size > 2 && p.dist(corners[0]) < 0.2) return closeLoop()
-                corners += p; buzz(30); go(if (corners.size == 1 && done.length() == 0) Step.HEIGHT else Step.CORNERS)
+                corners += p; buzz(30); go(if (corners.size == 1 && !ceiling) Step.HEIGHT else Step.CORNERS)
             }
             else -> {}
         }
@@ -373,14 +377,15 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
 
     // --- Fin de pièce ---
     private fun end() {
+        if (finished) return
         if (photos.isEmpty()) throw UserError("Prenez au moins une photo, ou quittez")
         runOnUiThread {
-            if (known != null) return@runOnUiThread gl.queueEvent { commit(""); close() }
+            if (known != null) return@runOnUiThread finishRoom("")
             val name = EditText(this).apply { hint = "Salon, cuisine…"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
             val box = FrameLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(name) }
             AlertDialog.Builder(this).setTitle("Nom de la pièce").setView(box)
                 .setPositiveButton("Terminer") { _, _ -> finishRoom(name.text.toString()) }
-                .setNeutralButton("Pièce suivante") { _, _ -> val n = name.text.toString(); gl.queueEvent { commit(n); nextRoom() } }
+                .setNeutralButton("Pièce suivante") { _, _ -> val n = name.text.toString(); gl.queueEvent { if (!finished) { commit(n); nextRoom() } } }
                 .setNegativeButton("Continuer", null).show()
         }
     }
