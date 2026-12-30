@@ -81,9 +81,12 @@ class AppTest {
         var a = ArCoreApk.getInstance().checkAvailability(c); repeat(25) { if (a.isTransient) { Thread.sleep(200); a = ArCoreApk.getInstance().checkAvailability(c) } }
         assumeTrue("ARCore absent : $a", a == ArCoreApk.Availability.SUPPORTED_INSTALLED)
         val pid = Store.newId(); val st = Store(c)
-        ActivityScenario.launch<ArCaptureActivity>(Intent(c, ArCaptureActivity::class.java).putExtra("args", JSONObject().put("pid", pid).toString())).use { s ->
+        ActivityScenario.launch<ArCaptureActivity>(Intent(c, ArCaptureActivity::class.java).putExtra("args", JSONObject().put("pid", pid).put("small", true).toString())).use { s ->
             Thread.sleep(3000)
-            for (k in 0 until 6) { if (step(s) != "FLOOR" && k > 1) break; drive(0.4, 0.0, 0.0, 0.0, -35.0); drive(-0.4, 0.0, 0.2, 0.0, -55.0) }
+            var tracking = false
+            for (k in 0 until 8) { if (tracking) break; drive(0.3, 0.05, 0.0, 6.0, -12.0); drive(-0.3, -0.05, 0.1, -6.0, -20.0); s.onActivity { tracking = it.trackingSeen } }
+            shot("ar-0-suivi"); assertTrue("Suivi AR jamais actif", tracking)
+            for (k in 0 until 8) { if (step(s) != "FLOOR" && k > 1) break; drive(0.4, 0.0, 0.0, 0.0, -35.0); drive(-0.4, 0.0, 0.2, 0.0, -50.0) }
             shot("ar-1-sol"); assertEquals("Sol non détecté", "CORNERS", step(s))
             val p = -65.0
             drive(-0.75, 0.0, 0.5, 0.0, p); press(s, "Marquer"); assertEquals("HEIGHT", step(s)); press(s, "Garder")

@@ -77,6 +77,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           ram-size: 4096M
+          cores: 4
           emulator-options: -no-window -grpc 8556 -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back ${{ matrix.camera }}
           script: bash android/emulator-test.sh ${{ matrix.suite }}
       - if: always()

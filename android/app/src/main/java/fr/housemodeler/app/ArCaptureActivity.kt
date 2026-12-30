@@ -161,9 +161,10 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private fun configure(s: Session) {
         // Capteur de profondeur (ToF) s'il existe, puis la meilleure définition d'image jusqu'à 1920×1440.
         val filter = CameraConfigFilter(s).setFacingDirection(CameraConfig.FacingDirection.BACK).setDepthSensorUsage(EnumSet.of(CameraConfig.DepthSensorUsage.REQUIRE_AND_USE, CameraConfig.DepthSensorUsage.DO_NOT_USE))
+        val small = JSONObject(intent.getStringExtra("args") ?: "{}").optBoolean("small") // tests sur émulateur lent
         s.getSupportedCameraConfigs(filter).maxByOrNull { c ->
             val area = c.imageSize.width * c.imageSize.height
-            (if (c.depthSensorUsage == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE) 1e8 else 0.0) + (if (area <= 1920 * 1440) area.toDouble() else 0.0) - c.fpsRange.upper
+            (if (c.depthSensorUsage == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE) 1e8 else 0.0) + (if (area > 1920 * 1440) 0.0 else if (small) -area.toDouble() else area.toDouble()) - c.fpsRange.upper
         }?.let { s.cameraConfig = it }
         depthOn = s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
         s.configure(Config(s).apply {
