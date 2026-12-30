@@ -58,9 +58,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: application, camera: emulated, display: -no-window }
-          - { suite: ar, camera: emulated, display: -no-window }
-          - { suite: ar-scene, camera: virtualscene, display: '' }
+          - { suite: application, api: 34, camera: emulated, display: -no-window }
+          - { suite: ar, api: 30, camera: virtualscene, display: -no-window }
+          - { suite: ar-31, api: 31, camera: virtualscene, display: -no-window }
+          - { suite: ar-scene, api: 33, camera: virtualscene, display: '' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -77,7 +78,7 @@ jobs:
           Xvfb :9 -screen 0 1280x1600x24 +extension GLX & echo DISPLAY=:9 >> "$GITHUB_ENV"
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: '${{ matrix.api }}'
           target: google_apis
           arch: x86_64
           profile: pixel_6

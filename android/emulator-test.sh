@@ -9,8 +9,8 @@ run() { timeout 400 adb shell am instrument -w -e suivi "${SUIVI:-0}" -e class "
 if [ "$1" != application ]; then
   adb shell dumpsys media.camera | grep -iE "Device .* (maps|is)|Facing|Number of" | head
   adb install -r arcore.apk
-  # « ar-scene » : la caméra filme une scène virtuelle où l'on se promène, le suivi de position est exigé.
-  [ "$1" = ar-scene ] && export SUIVI=1 && ( sleep 10; adb emu automation play "$ANDROID_HOME/emulator/resources/macros/Walk_to_image_room" ) &
+  # La caméra filme une scène virtuelle où l'on se promène, le suivi de position est exigé.
+  export SUIVI=1; ( sleep 10; adb emu automation play "$ANDROID_HOME/emulator/resources/macros/Walk_to_image_room" ) &
   run realiteAugmentee
 else
   run stockageEtCapture
