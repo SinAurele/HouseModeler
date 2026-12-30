@@ -62,7 +62,7 @@ export class Viewer {
     if (mode === 'orbit') {
       const box = new THREE.Box3(); this.groups.forEach((g) => box.expandByObject(g));
       if (box.isEmpty()) box.set(new THREE.Vector3(-3, 0, -3), new THREE.Vector3(3, 2.5, 3));
-      const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()), d = (Math.hypot(s.x, s.y, s.z) * 1.25) / Math.min(1, this.camera.aspect * 1.15);
+      const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()), d = (Math.hypot(s.x, s.y, s.z) * 1.25) / Math.min(1, this.camera.aspect * 0.85);
       this.camera.position.set(c.x + d * 0.42, c.y + d * 0.68, c.z + d * 0.6); this.orbit.target.copy(c); this.orbit.update();
     } else this.goto(room ?? this.rooms[0]);
     this.onMode(mode);
