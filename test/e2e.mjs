@@ -1,0 +1,117 @@
+// Test de bout en bout dans un vrai navigateur : compte, démo, plan, visite, mesure, VR simulée, partage, capture par capteurs.
+//   node test/e2e.mjs        (CHROME=chemin pour choisir le navigateur)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import puppeteer from 'puppeteer-core';
+import { buildApp } from '../server/app.js';
+import { loadConfig } from '../server/config.js';
+
+const exe = process.env.CHROME || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-e2e-')), out = path.resolve('test/output'); fs.mkdirSync(out, { recursive: true });
+const app = await buildApp(loadConfig({ dataDir: dir, log: false, production: false, publicOrigin: '' }));
+await app.listen({ port: 0, host: '127.0.0.1' });
+const base = `http://localhost:${app.server.address().port}`, t0 = Date.now(), problems = [];
+const step = (t) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} s  ${t}`);
+const browser = await puppeteer.launch({ executablePath: exe, headless: true, protocolTimeout: 120000, args: ['--no-sandbox', '--enable-unsafe-swiftshader', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--ignore-gpu-blocklist'], defaultViewport: { width: 1000, height: 760 } });
+const watch = (p, name) => { p.on('pageerror', (e) => problems.push(`${name}: ${e.message}`)); p.on('console', (m) => { if (['error', 'warn'].includes(m.type()) && !/401|GPU stall|GL Driver|409/.test(m.text())) problems.push(`${name}: ${m.text()}`); }); };
+const byText = (p, sel, text) => p.waitForFunction((s, t) => [...document.querySelectorAll(s)].find((e) => e.textContent.trim().startsWith(t) && !e.disabled), { timeout: 12000 }, sel, text);
+const click = async (p, text, sel = 'button') => (await byText(p, sel, text)).evaluate((e) => e.click());
+const shot = (p, n) => p.screenshot({ path: path.join(out, `${n}.png`) });
+const ready = (p) => p.waitForSelector('.full[data-ready]', { timeout: 45000 });
+let failed = false;
+try {
+  const page = await browser.newPage(); watch(page, 'site');
+  await page.goto(base);
+  await click(page, 'Créer un compte');
+  await page.type('input[type=email]', 'test@exemple.fr'); await page.type('input[type=password]', 'une phrase de passe 42');
+  await page.click('input[type=checkbox]'); await click(page, 'Créer mon compte');
+  await click(page, 'Créer un projet de démonstration'); step('compte créé, démo lancée');
+  await page.waitForSelector('.plan', { timeout: 45000 }); step('démo enregistrée'); await shot(page, '1-plan');
+  const plan = await page.$eval('.plan', (e) => e.textContent);
+  assert.match(plan, /Salon20,0 m²/); assert.match(plan, /Chambre11,2 m²/);
+  const url = page.url(), id = url.split('/').pop();
+
+  await click(page, 'Visiter en 3D'); await ready(page); step('modèle 3D construit'); await shot(page, '2-maquette');
+  const model = await page.evaluate(() => window.__viewer.groups.map((g) => ({ tris: g.userData.furniture?.geometry.attributes.position.count / 3 || 0, missing: g.userData.missing })));
+  assert.ok(model.every((m) => m.tris > 2000 && !m.missing), JSON.stringify(model));
+  await click(page, 'Visite'); await new Promise((r) => setTimeout(r, 300)); await shot(page, '3-visite');
+  // Fidélité : au point de vue, l'image rendue doit ressembler à la photo d'origine.
+  const err = await page.evaluate(async () => {
+    const v = window.__viewer, { photoCamera } = v.constructor.tools, W = 160, out = [];
+    v.renderer.setAnimationLoop(null); v.spots.visible = false;
+    const read = (src, H) => { const k = document.createElement('canvas'); k.width = W; k.height = H; const x = k.getContext('2d'); x.drawImage(src, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; };
+    for (const [n, room] of v.rooms.entries()) for (let i = 0; i < room.photos.length; i += 3) {
+      const f = room.photos[i], c = photoCamera(f), cam = v.camera.clone(), H = Math.round((W * f.h) / f.w);
+      cam.matrixAutoUpdate = cam.matrixWorldAutoUpdate = false; cam.projectionMatrix.copy(c.projection); cam.projectionMatrixInverse.copy(c.projection).invert();
+      cam.matrixWorld.copy(v.groups[n].matrixWorld).multiply(c.view.clone().invert()); cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+      v.renderer.render(v.scene, cam);
+      const a = read(v.renderer.domElement, H), b = read(await createImageBitmap(await v.getFile(f.id)), H), N = a.length * 0.75;
+      let s = 0, sum = 0, sq = 0;
+      for (let k = 0; k < a.length; k++) if (k % 4 < 3) { s += Math.abs(a[k] - b[k]); sum += b[k]; sq += b[k] * b[k]; }
+      out.push({ diff: s / N, contrast: Math.sqrt(sq / N - (sum / N) ** 2) });
+    }
+    v.renderer.setAnimationLoop(() => v.frame());
+    return { n: out.length, mean: out.reduce((q, o) => q + o.diff, 0) / out.length, worst: Math.max(...out.map((o) => o.diff)), contrast: Math.max(...out.map((o) => o.contrast)) };
+  });
+  step(`rendu comparé à ${err.n} photos : écart moyen ${err.mean.toFixed(1)}, pire ${err.worst.toFixed(1)} sur 255 (contraste ${err.contrast.toFixed(0)})`);
+  assert.ok(err.contrast > 25, 'images vides : comparaison sans valeur'); assert.ok(err.mean < 10 && err.worst < 25, 'rendu infidèle');
+
+  // Mesure : du coin (0,0) au coin (5,0) du salon, soit 5 m.
+  const measured = await page.evaluate(() => {
+    const v = window.__viewer; let m; const keep = v.onMeasure; v.onMeasure = (r) => { m = r ?? m; };
+    v.setMeasuring(true); const g = v.groups[0], F = g.userData.room.floor, V = v.camera.position.constructor;
+    for (const [x, z] of [F[0], F[1]]) v.pick({ point: g.localToWorld(new V(x + 0.05, 0.03, z + 0.04)), group: g });
+    v.onMeasure = keep; return m.value;
+  });
+  step(`mesure : ${measured.toFixed(3)} m (réel 5 m)`); assert.ok(Math.abs(measured - 5) < 0.03);
+  const glb = await page.evaluate(async () => (await window.__viewer.exportGlb()).size); assert.ok(glb > 100000); step(`export GLB : ${(glb / 1e6).toFixed(1)} Mo`);
+
+  const share = await page.evaluate(async (pid) => (await (await fetch(`/api/projects/${pid}/shares`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"days":7}' })).json()).token, id);
+  await page.goto('about:blank');
+
+  // En parallèle : visite partagée en VR (casque simulé, sans compte) et capture par capteurs sur « téléphone ».
+  const vr = async () => {
+    const ctx = await browser.createBrowserContext(), p = await ctx.newPage(); watch(p, 'vr');
+    await p.evaluateOnNewDocument(fs.readFileSync('node_modules/iwer/build/iwer.min.js', 'utf8') + ';window.__xr = new IWER.XRDevice(IWER.metaQuest3); window.__xr.installRuntime({ forceInstall: true });');
+    await p.goto(`${base}/#/s/${share}`); await ready(p);
+    assert.equal(await p.$$eval('button', (b) => b.filter((e) => e.title === 'Exporter en GLB').length), 0, 'visiteur en lecture seule');
+    await (await byText(p, 'button', 'VR')).click();
+    await p.waitForFunction(() => window.__viewer.renderer.xr.isPresenting && !window.__viewer.pendingRoom, { timeout: 15000 }); await new Promise((r) => setTimeout(r, 1200));
+    const a = await p.evaluate(() => { const v = window.__viewer, V = v.rig.position.constructor, h = new V().setFromMatrixPosition(v.camera.matrixWorld); return { floor: v.floorAt(h), y: h.y, x: h.x, z: h.z, rig: v.rig.position.toArray() }; });
+    assert.equal(a.floor, 0, `le visiteur VR est dans une pièce ${JSON.stringify(a)}`); assert.ok(a.y > 1 && a.y < 2, `hauteur des yeux : ${a.y}`);
+    // Bouton A : pièce suivante
+    await p.evaluate(() => window.__xr.controllers.right.updateButtonValue('a-button', 1)); await new Promise((r) => setTimeout(r, 700));
+    const x = await p.evaluate(() => { const v = window.__viewer; return v.rig.position.constructor.prototype.setFromMatrixPosition.call(new v.rig.position.constructor(), v.camera.matrixWorld).x; });
+    assert.ok(Math.abs(x - a.x) > 2, `téléportation VR vers l’autre pièce (${a.x} → ${x})`); await shot(p, '4-vr'); step('visite partagée et VR simulée'); await ctx.close();
+  };
+  const phone = async () => {
+    const p = await browser.newPage(); watch(p, 'capteurs'); await p.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+    await p.goto(url); await click(p, 'Ajouter une pièce'); await p.waitForSelector('dialog input');
+    await p.type('dialog input', 'Bureau'); await click(p, 'Commencer', 'dialog button'); await byText(p, 'button', 'Marquer');
+    // Téléphone simulé : on vise les coins réels d'une pièce de 4 × 3 × 2,5 m depuis (1,8 ; 1,4), à 1,58 m du sol.
+    await p.evaluate(() => {
+      window.look = (x, y, z) => { const n = Math.hypot(x, y, z), pitch = Math.asin(y / n), yaw = Math.atan2(-x, -z); window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: (yaw * 180) / Math.PI, beta: 90 + (pitch * 180) / Math.PI, gamma: 0 })); };
+    });
+    const me = [1.8, 1.58, 1.4], aim = (x, y, z) => p.evaluate((...a) => window.look(...a), x - me[0], y - me[1], z - me[2]);
+    const mark = async (...a) => { await aim(...a); await new Promise((r) => setTimeout(r, 120)); await click(p, 'Marquer'); await new Promise((r) => setTimeout(r, 120)); };
+    await mark(0, 0, 0); await mark(0, 2.5, 0); await mark(4, 0, 0); await mark(4, 0, 3); await mark(0, 0, 3);
+    await shot(p, '5-capteurs'); await click(p, 'Terminer le tour');
+    await click(p, 'Porte'); await mark(1, 0, 0); await mark(1.9, 2.05, 0); await click(p, 'Continuer');
+    for (let i = 0; i < 4; i++) { const a = (i * Math.PI) / 2; await aim(me[0] + Math.sin(a), me[1], me[2] - Math.cos(a)); await new Promise((r) => setTimeout(r, 100)); await click(p, 'Photo ici'); await new Promise((r) => setTimeout(r, 500)); }
+    await shot(p, '6-photos'); await click(p, 'Terminer'); await p.waitForSelector('.plan');
+    const doc = await p.evaluate(async (pid) => (await (await fetch(`/api/projects/${pid}`)).json()).doc, id), r = doc.rooms.find((q) => q.name === 'Bureau');
+    const xs = r.floor.map((q) => q[0]), zs = r.floor.map((q) => q[1]), L = [Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
+    step(`capteurs : pièce relevée ${L.map((v) => v.toFixed(2)).join(' × ')} × ${r.height.toFixed(2)} m (réel 4 × 3 × 2,50), ${r.photos.length} photos`);
+    assert.ok(Math.abs(L[0] - 4) < 0.05 && Math.abs(L[1] - 3) < 0.05 && Math.abs(r.height - 2.5) < 0.03); assert.ok(r.photos.length >= 4);
+    assert.ok(Math.abs(r.openings[0].width - 0.9) < 0.05); await shot(p, '7-plan-telephone'); await p.close();
+  };
+  const res = await Promise.allSettled([vr(), phone()]);
+  for (const r of res) if (r.status === 'rejected') throw r.reason;
+  assert.deepEqual(problems, [], 'erreurs dans la console');
+  step('tout est bon');
+} catch (e) { failed = true; console.error(e); console.error(problems.join('\n')); for (const p of await browser.pages()) await p.screenshot({ path: path.join(out, `echec-${Math.random().toString(36).slice(2, 6)}.png`) }).catch(() => {}); } finally {
+  await browser.close(); await app.close(); fs.rmSync(dir, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

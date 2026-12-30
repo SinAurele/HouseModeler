@@ -1,0 +1,47 @@
+# Déploiement : cp .env.example .env, compléter, puis docker compose up -d --build
+# Deux conteneurs isolés : seul « proxy » est joignable depuis Internet ; « app » n'a pas d'accès sortant.
+name: housemodeler
+services:
+  app:
+    build: .
+    image: housemodeler:local
+    restart: unless-stopped
+    environment:
+      PUBLIC_ORIGIN: https://${DOMAIN:?Renseignez DOMAIN dans le fichier .env}
+      TRUST_PROXY: "1"
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-1}
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      QUOTA_MB: ${QUOTA_MB:-2048}
+      LEGAL_PUBLISHER: ${LEGAL_PUBLISHER:-}
+      LEGAL_ADDRESS: ${LEGAL_ADDRESS:-}
+      LEGAL_CONTACT: ${LEGAL_CONTACT:-}
+      LEGAL_HOST: ${LEGAL_HOST:-}
+    volumes: ["data:/data"]
+    networks: [internal]
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    pids_limit: 200
+    cpus: 2
+    logging: { options: { max-size: 10m, max-file: "3" } }
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: { app: { condition: service_healthy } }
+    environment: { DOMAIN: "${DOMAIN}" }
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    networks: [internal, public]
+    read_only: true
+    tmpfs: ["/config:size=8m", "/tmp:size=8m"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: { options: { max-size: 10m, max-file: "3" } }
+networks:
+  internal: { internal: true }
+  public: {}
+volumes: { data: {}, caddy: {} }

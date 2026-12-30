@@ -1,0 +1,42 @@
+package fr.housemodeler.app
+
+import org.junit.Assert.*
+import org.junit.Test
+import kotlin.math.sqrt
+
+class GeoTest {
+    private val rect = listOf(P2(0.0, 0.0), P2(4.0, 0.0), P2(4.0, 3.0), P2(0.0, 3.0))
+    private val eye = doubleArrayOf(2.0, 1.5, 1.5)
+    private fun aim(x: Double, y: Double, z: Double): DoubleArray { val d = doubleArrayOf(x - eye[0], y - eye[1], z - eye[2]); val n = sqrt(d.sumOf { it * it }); return DoubleArray(3) { d[it] / n } }
+
+    @Test fun visee() {
+        val c = Geo.rayToY(eye, aim(4.0, 0.0, 3.0), 0.0)!!
+        assertEquals(4.0, c.x, 1e-9); assertEquals(3.0, c.z, 1e-9)
+        assertEquals(2.6, Geo.rayHeightAt(eye, aim(4.0, 2.6, 3.0), P2(4.0, 3.0))!!, 1e-9)
+        val a = Geo.rayToWall(eye, aim(1.0, 0.0, 0.0), rect)!!; val b = Geo.rayToWall(eye, aim(1.9, 2.0, 0.0), rect)!!
+        assertEquals(0, a.wall); assertEquals(1.0, a.u, 1e-9)
+        val o = Geo.opening(a, b, "door", rect, 2.5)!!
+        assertEquals(0.9, o.width, 1e-9); assertEquals(2.0, o.height, 1e-9)
+        assertNull(Geo.rayToY(eye, doubleArrayOf(0.0, 1.0, 0.0), 0.0))
+    }
+    @Test fun reperage() {
+        val t = Placement(1.2, -3.0, 2.1); val f = Geo.align(rect[0], rect[1], t.apply(rect[0]), t.apply(rect[1]))
+        assertTrue(f.apply(rect[2]).dist(t.apply(rect[2])) < 1e-9)
+        assertTrue(t.inverse().apply(t.apply(rect[2])).dist(rect[2]) < 1e-9)
+        val (_, q) = Placement(rot = Math.PI / 2).pose(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0))
+        assertEquals(sqrt(0.5), q[1], 1e-9); assertEquals(sqrt(0.5), q[3], 1e-9)
+    }
+    @Test fun guidage() {
+        assertEquals(1, Geo.stations(rect).size)
+        val l = listOf(P2(0.0, 0.0), P2(8.0, 0.0), P2(8.0, 2.5), P2(2.5, 2.5), P2(2.5, 8.0), P2(0.0, 8.0))
+        val s = Geo.stations(l); assertTrue(s.size >= 2); assertTrue(s.all { Geo.inside(it, l) })
+        assertTrue(Geo.targets(38.0, 65.0, 10.0).size in 20..45)
+        assertFalse(Geo.isSimple(listOf(rect[0], rect[2], rect[1], rect[3])))
+        assertTrue(Geo.signedArea(Geo.canonical(rect.reversed())) > 0)
+    }
+    @Test fun adresseServeur() {
+        assertEquals("http://192.168.1.10:8080", Net.checkServer("http://192.168.1.10:8080/"))
+        assertEquals("https://visite.exemple.fr", Net.checkServer(" https://visite.exemple.fr"))
+        for (bad in listOf("http://exemple.fr", "http://192.168.1.10.exemple.fr", "https://a@b.fr", "ftp://10.0.0.1", "192.168.1.10", "http://11.0.0.1", "")) assertThrows(bad, IllegalArgumentException::class.java) { Net.checkServer(bad) }
+    }
+}

@@ -1,0 +1,14 @@
+{
+	admin off
+}
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 16MB
+	}
+	reverse_proxy app:8080 {
+		# L'adresse du visiteur est fixée ici : un client ne peut pas la falsifier.
+		header_up X-Forwarded-For {remote_host}
+	}
+	header -Server
+}
