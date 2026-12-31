@@ -49,6 +49,8 @@ Le propriétaire du dépôt doit d'abord avoir créé une clé de signature stab
 3. **Portes, fenêtres, toit** : facultatif. Une ouverture se trace entre deux angles opposés. Sous toiture, « Toit en pente » demande le pied de la pente, puis l'endroit où elle s'arrête, visé sur un mur voisin.
 4. **Photos** : placez-vous sur le cercle bleu proposé, puis amenez le viseur sur les points orange. La photo part toute seule. Passez ensuite en « Photos libres » : déplacez-vous autour des meubles et visez les poutres, l'application photographie chaque nouvelle vue.
 
+Si le cercle bleu est inaccessible (table, canapé…), « Commencer ici » démarre les photos là où vous êtes. Si le téléphone perd sa position, l'application le signale, puis demande si les lignes suivent encore les murs : « Recaler » remet tout en place en visant deux coins.
+
 « Pièce suivante » enchaîne sans perdre la position : les pièces se placent seules sur le plan. Une pièce existante peut recevoir des vues supplémentaires ou être mise à jour après un changement de meubles.
 
 ### Capteurs utilisés

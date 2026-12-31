@@ -10,7 +10,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.2.1"
+        versionName = "0.2.2"
         // Version publiée : le nom vient de l'étiquette, pour que la recherche de mise à jour compare juste.
         System.getenv("GITHUB_REF_NAME")?.takeIf { Regex("v\\d+(\\.\\d+)+").matches(it) }?.let { versionName = it.drop(1) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

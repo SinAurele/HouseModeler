@@ -62,6 +62,15 @@ object Geo {
         val h = if (abs(top.v - height) < 0.1 || (others.isNotEmpty() && top.v < height)) height else top.v
         return h to others.filter { it.low < min(h, height) - 0.01 }.map { it.copy(run = it.run * (h - it.low) / (height - it.low)) } + Slope(foot.wall, low, d * (h - low) / (top.v - low))
     }
+    /**
+     * Correction à appliquer aux positions après une dérive : [seen] sont les coins visés, [real] leur vraie place.
+     * Deux coins donnent rotation et déplacement, un seul le déplacement. Null si les distances ne concordent pas.
+     */
+    fun correction(seen: List<P2>, real: List<P2>): Placement? {
+        if (seen.size == 1) return Placement(real[0].x - seen[0].x, real[0].z - seen[0].z)
+        val got = seen[0].dist(seen[1]); val want = real[0].dist(real[1])
+        return if (abs(got - want) > max(0.15, want * 0.1)) null else align(seen[0], seen[1], real[0], real[1])
+    }
     fun rayToY(o: DoubleArray, d: DoubleArray, y: Double): P2? { val t = (y - o[1]) / d[1]; return if (t.isFinite() && t > 0 && t < 40) P2(o[0] + d[0] * t, o[2] + d[2] * t) else null }
     fun rayHeightAt(o: DoubleArray, d: DoubleArray, c: P2): Double? {
         val h = d[0] * d[0] + d[2] * d[2]; if (h < 1e-6) return null

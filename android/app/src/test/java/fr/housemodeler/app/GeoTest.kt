@@ -37,6 +37,14 @@ class GeoTest {
         val (_, q) = Placement(rot = Math.PI / 2).pose(doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0, 1.0))
         assertEquals(sqrt(0.5), q[1], 1e-9); assertEquals(sqrt(0.5), q[3], 1e-9)
     }
+    /** Dérive après une perte de position : les coins visés, corrigés, retrouvent leur place, comme le reste de la pièce. */
+    @Test fun recalage() {
+        val drift = Placement(0.35, -0.2, 0.12); val seen = rect.map(drift::apply)
+        val c = Geo.correction(seen.subList(0, 2), rect.subList(0, 2))!!
+        for (i in rect.indices) assertTrue(c.apply(seen[i]).dist(rect[i]) < 1e-9)
+        val one = Geo.correction(listOf(P2(1.0, 1.0)), listOf(P2(1.3, 0.8)))!!; assertTrue(one.apply(P2(1.0, 1.0)).dist(P2(1.3, 0.8)) < 1e-9)
+        assertNull(Geo.correction(listOf(seen[0], seen[2]), rect.subList(0, 2)))
+    }
     @Test fun guidage() {
         assertEquals(1, Geo.stations(rect).size)
         val l = listOf(P2(0.0, 0.0), P2(8.0, 0.0), P2(8.0, 2.5), P2(2.5, 2.5), P2(2.5, 8.0), P2(0.0, 8.0))
