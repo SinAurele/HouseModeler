@@ -50,6 +50,7 @@ class GeoTest {
         val l = listOf(P2(0.0, 0.0), P2(8.0, 0.0), P2(8.0, 2.5), P2(2.5, 2.5), P2(2.5, 8.0), P2(0.0, 8.0))
         val s = Geo.stations(l); assertTrue(s.size >= 2); assertTrue(s.all { Geo.inside(it, l) })
         assertTrue(Geo.targets(38.0, 65.0, 10.0).size in 20..45)
+        for (v in listOf(50.0, 65.0, 75.0)) assertTrue(Geo.targets(40.0, v, 0.0).all { Math.toDegrees(kotlin.math.asin(it[1])) - v / 2 < 26 }) // du mur reste visible sous le plafond
         assertFalse(Geo.isSimple(listOf(rect[0], rect[2], rect[1], rect[3])))
         assertTrue(Geo.signedArea(Geo.canonical(rect.reversed())) > 0)
     }

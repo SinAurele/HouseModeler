@@ -38,6 +38,13 @@ try {
   await click(page, 'Visiter en 3D'); await ready(page); step('modèle 3D construit'); await shot(page, '2-maquette');
   const model = await page.evaluate(() => window.__viewer.groups.map((g) => ({ tris: g.userData.furniture?.geometry.attributes.position.count / 3 || 0, missing: g.userData.missing })));
   assert.ok(model.every((m) => m.tris > 2000 && !m.missing), JSON.stringify(model));
+  // Centre du plafond du salon, qu'aucune photo ne montre : comblé avec la couleur voisine, sans tache.
+  const ceil = await page.evaluate(() => {
+    const v = window.__viewer, m = v.groups[0].userData.surfaces.find((k) => k.userData.kind === 'ceiling'), { width: w, height: h } = m.userData.target, px = new Uint8Array(w * h * 4); v.renderer.readRenderTargetPixels(m.userData.target, 0, 0, w, h, px);
+    let lo = 255, hi = 0; for (let y = Math.round(h * 0.25); y < h * 0.75; y++) for (let x = Math.round(w * 0.25); x < w * 0.75; x++) { const g = px[(y * w + x) * 4 + 1]; lo = Math.min(lo, g); hi = Math.max(hi, g); }
+    return { lo, hi };
+  });
+  step(`plafond sans photo verticale : teintes de ${ceil.lo} à ${ceil.hi}`); assert.ok(ceil.hi - ceil.lo < 20 && ceil.lo > 100, JSON.stringify(ceil));
   // Poutre des combles (4 m × 20 × 20 cm, sous-face à 1,95 m) : part de sa longueur réellement reconstruite.
   const beam = await page.evaluate(() => {
     const g = window.__viewer.groups.find((k) => k.userData.room.name === 'Combles'), p = g.userData.furniture.geometry.attributes.position, seen = new Set(); let lo = 9, hi = 0;

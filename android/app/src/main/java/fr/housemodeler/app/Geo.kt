@@ -98,14 +98,17 @@ object Geo {
         return if (w < 0.2 || top - bottom < 0.2) null else Opening(a.wall, kind, off, w, bottom, top - bottom)
     }
 
-    /** Directions (vecteurs unitaires) à photographier pour couvrir toute la sphère. Angles en degrés. */
+    /**
+     * Directions (vecteurs unitaires) à photographier pour couvrir la pièce. Angles en degrés.
+     * Vers le haut, on garde toujours du mur dans l'image : face à un plafond uni, ARCore perd sa position.
+     */
     fun targets(hfov: Double, vfov: Double, yaw0: Double): List<DoubleArray> {
         val rows = mutableListOf(0.0); var p = vfov * 0.65
-        while (p <= 75) { rows += p; rows += -p; p += vfov * 0.65 }
+        while (p <= 75) { if (p <= 50) rows += p; rows += -p; p += vfov * 0.65 }
         val out = mutableListOf<DoubleArray>()
         fun add(yaw: Double, pitch: Double) { val y = Math.toRadians(yaw + yaw0); val q = Math.toRadians(pitch); out += doubleArrayOf(-sin(y) * cos(q), sin(q), -cos(y) * cos(q)) }
         for (r in rows) { val n = max(4, ceil(360 * cos(Math.toRadians(r)) / (hfov * 0.7)).toInt()); repeat(n) { add(it * 360.0 / n, r) } }
-        if (rows.max() + vfov / 2 < 95) { add(0.0, 89.0); add(0.0, -89.0) }
+        if (-rows.min() + vfov / 2 < 95) add(0.0, -89.0)
         return out
     }
 

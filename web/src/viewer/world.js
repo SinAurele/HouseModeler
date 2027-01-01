@@ -29,10 +29,22 @@ const projectMat = () => new THREE.ShaderMaterial({
       gl_FragColor = vec4(texture2D(photo, t).rgb * w, w);
     }`,
 });
-const resolveMat = () => new THREE.ShaderMaterial({
+// Couleur moyenne autour de chaque zone : comble ce qu'aucune photo ne montre (centre du plafond par exemple).
+const fillMat = () => new THREE.ShaderMaterial({
   depthTest: false, depthWrite: false,
   uniforms: { acc: { value: null }, base: { value: new THREE.Color() } }, vertexShader: quadVert,
-  fragmentShader: 'varying vec2 vUv; uniform sampler2D acc; uniform vec3 base; void main(){ vec4 a = texture2D(acc, vUv); gl_FragColor = vec4(a.a > 1e-6 ? a.rgb / a.a : base, 1.0); }',
+  fragmentShader: `varying vec2 vUv; uniform sampler2D acc; uniform vec3 base; void main(){
+    vec3 sum = vec3(0.0); float n = 0.0;
+    for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++) {
+      vec2 p = (vec2(float(i), float(j)) + 0.5) / 24.0, d = p - vUv; vec4 a = texture2D(acc, p);
+      if (a.a > 1e-6) { float w = exp(-dot(d, d) * 90.0) + 1e-5; sum += a.rgb / a.a * w; n += w; }
+    }
+    gl_FragColor = vec4(n > 0.0 ? sum / n : base, 1.0); }`,
+});
+const resolveMat = () => new THREE.ShaderMaterial({
+  depthTest: false, depthWrite: false,
+  uniforms: { acc: { value: null }, fill: { value: null } }, vertexShader: quadVert,
+  fragmentShader: 'varying vec2 vUv; uniform sampler2D acc, fill; void main(){ vec4 a = texture2D(acc, vUv); gl_FragColor = vec4(a.a > 1e-6 ? a.rgb / a.a : texture2D(fill, vUv).rgb, 1.0); }',
 });
 // Les photos sont affichées telles quelles, sans éclairage ajouté.
 export const photoMaterial = (map, side = THREE.FrontSide) => new THREE.ShaderMaterial({
@@ -219,13 +231,14 @@ export async function buildRoom(renderer, room, getFile, { density = 256, progre
     renderer.setRenderTarget(null);
   }
   // 3. Texture finale de chaque surface.
-  const res = resolveMat();
-  fs.mesh.material = res;
+  const res = resolveMat(), fill = fillMat(), coarse = new THREE.WebGLRenderTarget(32, 32, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
   for (const s of surf) {
     const rt = own(new THREE.WebGLRenderTarget(s.acc.width, s.acc.height, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 }));
     const shade = s.kind === 'wall' ? 0.9 + 0.1 * Math.abs(s.u.x) : 1;
     const b = new THREE.Color().setHex(BASE[s.kind], THREE.LinearSRGBColorSpace).multiplyScalar(shade);
-    res.uniforms.acc.value = s.acc.texture; res.uniforms.base.value = b;
+    fill.uniforms.acc.value = s.acc.texture; fill.uniforms.base.value = b; fs.mesh.material = fill;
+    renderer.setRenderTarget(coarse); renderer.render(fs.scene, fs.camera);
+    res.uniforms.acc.value = s.acc.texture; res.uniforms.fill.value = coarse.texture; fs.mesh.material = res;
     renderer.setRenderTarget(rt); renderer.render(fs.scene, fs.camera);
     s.acc.dispose();
     const mesh = new THREE.Mesh(own(surfaceGeometry(s)), own(photoMaterial(rt.texture)));
@@ -233,7 +246,7 @@ export async function buildRoom(renderer, room, getFile, { density = 256, progre
     group.add(mesh); group.userData.surfaces.push(mesh);
   }
   renderer.setRenderTarget(prev.target); renderer.setClearColor(prev.color, prev.alpha); renderer.autoClear = prev.auto; renderer.xr.enabled = prev.xr;
-  mat.dispose(); res.dispose(); zMat.dispose(); zTarget.dispose(); fs.mesh.geometry.dispose(); occ.children[0]?.geometry.dispose();
+  mat.dispose(); res.dispose(); fill.dispose(); coarse.dispose(); zMat.dispose(); zTarget.dispose(); fs.mesh.geometry.dispose(); occ.children[0]?.geometry.dispose();
 
   // Arêtes, utiles dans la vue maquette.
   const line = roomEdges(room).flat(2);

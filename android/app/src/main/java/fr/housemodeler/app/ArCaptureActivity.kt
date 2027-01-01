@@ -52,7 +52,7 @@ import kotlin.math.*
  * Tout l'état du relevé est modifié sur le fil OpenGL ; les boutons y déposent leurs actions.
  */
 class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
-    companion object { const val FALLBACK = 2; private const val TAG = "ArCapture"; private const val FREE_TIP = "Tournez autour des meubles, visez les poutres et les recoins. Chaque nouvelle vue est photographiée toute seule." }
+    companion object { const val FALLBACK = 2; private const val TAG = "ArCapture"; private const val FREE_TIP = "Tournez autour des meubles et des recoins. Pour le plafond, gardez un mur ou une poutre dans l’image. Chaque nouvelle vue est photographiée toute seule." }
     private enum class Step { FLOOR, CORNERS, HEIGHT, OPENINGS, OPENING, ALIGN, PHOTOS, CHECK, REALIGN }
     private class View3(val json: JSONObject, val p: DoubleArray, val q: DoubleArray)
     private class UserError(m: String) : Exception(m)
@@ -63,7 +63,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private var known: List<P2>? = null; private var knownId: String? = null; private var replace = false
     private val io = Executors.newSingleThreadExecutor()
     private val background = CameraBackground()
-    private var session: Session? = null; private var installAsked = false; private var failed = false
+    @Volatile private var session: Session? = null; private var installAsked = false; private var failed = false
     private var viewW = 0; private var viewH = 0; private var geometryChanged = true; private var depthOn = false
 
     // --- État du relevé (fil OpenGL) ---
@@ -80,6 +80,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
     private var slopes = listOf<Slope>(); private var undo = mutableListOf<Triple<List<Opening>, List<Slope>, Double>>()
     // Perte de position : ARCore peut revenir décalé. `fix` ramène ses positions dans le repère des relevés déjà faits.
     private var fix: Pose = Pose.IDENTITY; private var lostSince = 0L; private var lostShown = false; private var lostWhy = ""; private var resume = Step.CORNERS; private var alignY = mutableListOf<Double>(); private var aimY = 0.0
+    private var restarted = false; private var rescue = false
     private var free = false; private var draft = emptyList<DoubleArray>(); private var pin: DoubleArray? = null
     private var align = mutableListOf<P2>(); private var alignFrom = 0; private var toRoom: Placement? = null
     private var photos = mutableListOf<View3>(); private var depths = mutableListOf<View3>()
@@ -213,13 +214,16 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             if (clock - lostSince > 300) {
                 hud.scene = Scene(FloatArray(16))
                 if (!lostShown) { lostShown = true; buzz(80); runOnUiThread { title.text = "Position perdue" } }
-                setTip(if (clock - lostSince > 5000) "Revenez vers l’endroit où vous étiez et visez la même zone, lentement." else advice)
+                if (clock - lostSince > 5000 && !rescue) {
+                    rescue = true; tip = ""
+                    show("Position perdue", "Baissez le téléphone et visez une zone déjà vue, avec des meubles. Si rien ne revient, repartez d’ici : la pièce et les photos sont gardées.", "Quitter" to { runOnUiThread { quit() } }, "*Repartir d’ici" to { runOnUiThread { restart() } })
+                } else if (!rescue) setTip(advice)
             }
             // Repère abandonné par ARCore : un nouveau est posé au même endroit, à recaler.
             if (cam.trackingState == TrackingState.TRACKING && origin!!.trackingState == TrackingState.STOPPED) { val p = origin!!.pose; origin!!.detach(); origin = s.createAnchor(p); lostSince = min(lostSince, clock - 1000) }
             return
         }
-        trackingSeen = true
+        trackingSeen = true; rescue = false
         val pose = cam.pose; val now = f.timestamp
         val jump = lastPose?.let { distance(it, pose) > 0.35 && now - lastTime < 200_000_000L } ?: false; val stall = lastPose != null && now - lastTime > 1_500_000_000L
         if (lostSince != 0L || jump || stall) {
@@ -246,6 +250,22 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
         if (step != Step.CHECK) resume = step
         buzz(80); go(Step.CHECK)
     }
+    /** ARCore ne se retrouve pas : nouvelle session, puis recalage sur deux coins. Les relevés sont conservés. */
+    private fun restart() {
+        gl.onPause() // le fil OpenGL est arrêté : l'état du relevé peut être modifié ici
+        try {
+            session?.pause(); session?.close(); session = null
+            if (step !in listOf(Step.CHECK, Step.REALIGN, Step.FLOOR)) resume = step
+            origin = null; fix = Pose.IDENTITY; floorSince = 0L; lostSince = 0L; lostShown = false; rescue = false; lastPose = null; lastDepth = null; shootNow = false; hold = 0f; aim = null
+            align.clear(); alignY.clear(); alignFrom = 0; turnSpeed = 9.0; moveSpeed = 9.0
+            // Un seul coin ne donne pas l'orientation : le tour recommence. Dans une pièce déjà connue, le repérage suffit.
+            restarted = shape().size > 1
+            if (!restarted) { corners.clear(); toRoom = null }
+            session = Session(this).also(::configure); geometryChanged = true; hud.scene = Scene(FloatArray(16))
+            session!!.resume()
+        } catch (e: Exception) { Log.w(TAG, "Redémarrage du suivi", e); return fallback("Le suivi n’a pas pu redémarrer.") }
+        gl.onResume(); gl.queueEvent { go(Step.FLOOR) }
+    }
     private fun startRealign() { if (step != Step.CHECK) resume = step; align.clear(); alignY.clear(); alignFrom = 0; go(Step.REALIGN) }
     /** Les deux coins à viser pour recaler (un seul si un seul est marqué). */
     private fun realignOn(): List<P2> { val k = shape(); if (k.size == 1) return k; val n = if (known != null || resume !in listOf(Step.CORNERS, Step.HEIGHT)) k.size else k.size - 1; val i = alignFrom % n; return listOf(k[i], k[(i + 1) % k.size]) }
@@ -259,7 +279,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             val plane = floorPlane(s, cam.pose.ty())
             if (plane != null && (origin == null || abs(origin!!.pose.ty() - plane.centerPose.ty()) > 0.01f)) {
                 if (floorSince == 0L) floorSince = now
-                if (step == Step.CORNERS || now - floorSince > 800) { origin?.detach(); fix = Pose.IDENTITY; origin = s.createAnchor(Pose.makeTranslation(plane.centerPose.tx(), plane.centerPose.ty(), plane.centerPose.tz())); depths.clear(); if (step == Step.FLOOR) { buzz(40); go(if (known != null) Step.ALIGN else Step.CORNERS) } }
+                if (step == Step.CORNERS || now - floorSince > 800) { origin?.detach(); fix = Pose.IDENTITY; origin = s.createAnchor(Pose.makeTranslation(plane.centerPose.tx(), plane.centerPose.ty(), plane.centerPose.tz())); if (!restarted) depths.clear(); if (step == Step.FLOOR) { buzz(40); go(if (restarted) Step.REALIGN else if (known != null) Step.ALIGN else Step.CORNERS) } }
             } else if (step == Step.FLOOR) setTip("Visez le sol et déplacez doucement le téléphone.")
         }
         if (origin == null) return
@@ -287,7 +307,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
         origin!!.pose.compose(fix.inverse()).toMatrix(m, 0); cam.getViewMatrix(v, 0); cam.getProjectionMatrix(p, 0, 0.05f, 60f); Matrix.multiplyMM(pv, 0, p, 0, v, 0); Matrix.multiplyMM(mvp, 0, pv, 0, m, 0)
         val inSession = shape(); val shown = if (step == Step.CHECK || step == Step.REALIGN) resume else step
         val closed = shown !in listOf(Step.CORNERS, Step.HEIGHT); val at = targetsAt
-        val pts = if (at != null && step == Step.PHOTOS && !free) targets.map { t -> DoubleArray(3) { eye[it] + t[it] * 2 } } else emptyList()
+        val pts = if (at != null && step == Step.PHOTOS && !free) visible().map { t -> DoubleArray(3) { eye[it] + t[it] * 2 } } else emptyList()
         hud.scene = if (step == Step.ALIGN) Scene(FloatArray(16), known!!, true, blink = known!![(alignFrom + align.size) % known!!.size], label = label, look = null)
         else if (step == Step.REALIGN) Scene(FloatArray(16), inSession, closed, blink = realignOn().let { it[min(align.size, it.lastIndex)] }, label = label)
         else Scene(mvp, inSession, closed, height, corners.size > 1 || closed, aim, if (ceiling) height else 0.0, snapped, label, pts, nearest()?.let { t -> DoubleArray(3) { eye[it] + t[it] * 2 } }, hold / 0.45f, if (step == Step.PHOTOS && !free) stations else emptyList(), if (targetsAt == null) station else -1, me, P2(dir[0], dir[2]), null, openings.toList(), slopes, draft, pin)
@@ -328,7 +348,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             Step.CHECK -> show("Position retrouvée", (if (lostWhy.isEmpty()) "Le suivi s’est interrompu" else "Le suivi s’est interrompu ($lostWhy)") + ". Les lignes suivent-elles encore les murs ?",
                 "Non, recaler" to ::startRealign, "*Oui, continuer" to { go(resume) })
             Step.REALIGN -> show(if (align.isEmpty()) "Recalage" else "Recalage : second coin", "Visez au sol le coin clignotant sur le plan, puis marquez.",
-                "Annuler" to { align.clear(); alignY.clear(); go(resume) }, if (shape().size > 2) "Autre coin" to { alignFrom++; align.clear(); alignY.clear(); go(Step.REALIGN) } else null, "*Marquer" to ::mark)
+                if (restarted) "Quitter" to { runOnUiThread { quit() } } else "Annuler" to { align.clear(); alignY.clear(); go(resume) }, if (shape().size > 2) "Autre coin" to { alignFrom++; align.clear(); alignY.clear(); go(Step.REALIGN) } else null, "*Marquer" to ::mark)
             Step.PHOTOS -> show(if (free) "Photos libres" else "Photos guidées", if (free) FREE_TIP else if (targetsAt == null) "Allez vers le cercle bleu, ou commencez où vous êtes." else "Amenez le viseur sur les points orange, vous pouvez bouger.",
                 if (known == null) "Retour" to { go(Step.OPENINGS) } else null, if (!free && targetsAt == null) "*Commencer ici" to ::beginHere else "Photo ici" to { shootNow = true },
                 (if (free) "Photos guidées" else "Photos libres") to { free = !free; go(Step.PHOTOS) }, if (!free && stations.size > 1) "Endroit suivant" to { nextStation(); go(Step.PHOTOS) } else null, "Recaler" to ::startRealign, (if (!free && targetsAt == null) "Terminer" else "*Terminer") to ::end)
@@ -344,7 +364,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
                 val c = Geo.correction(align, real); val y = alignY.average(); val got = align[0].dist(align.last()); align.clear(); alignY.clear()
                 if (c == null) { go(Step.REALIGN); throw UserError("Recalage incohérent : %.2f m au lieu de %.2f m. Vérifiez le coin clignotant, puis recommencez.".format(got, real[0].dist(real[1]))) }
                 fix = Pose(floatArrayOf(c.x.toFloat(), -y.toFloat(), c.z.toFloat()), floatArrayOf(0f, sin(c.rot / 2).toFloat(), 0f, cos(c.rot / 2).toFloat())).compose(fix)
-                lastDepth = null; buzz(60); toast("Recalé."); go(resume)
+                lastDepth = null; restarted = false; buzz(60); toast("Recalé."); go(resume)
             }
             Step.HEIGHT -> {
                 val y = Geo.rayHeightAt(eye, dir, corners[0]); if (y == null || y !in 1.6..8.0) throw UserError("Hauteur incohérente : visez l’angle du plafond au-dessus du coin marqué.")
@@ -418,7 +438,9 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
         stations = stations.toMutableList().also { if (it.isEmpty()) it += P2(eye[0], eye[2]) else it[station] = P2(eye[0], eye[2]) }
     }
     private fun nextStation() { station = (station + 1) % stations.size; targets.clear(); targetsAt = null; targetCount = 0 }
-    private fun nearest() = if (step == Step.PHOTOS && !free) targets.minByOrNull { angleTo(it) } else null
+    /** Les vues hautes viennent en dernier, quand la pièce est déjà bien connue d'ARCore. */
+    private fun visible() = targets.filter { it[1] < 0.3 }.ifEmpty { targets }
+    private fun nearest() = if (step == Step.PHOTOS && !free) visible().minByOrNull { angleTo(it) } else null
     private fun angleTo(t: DoubleArray) = acos((0..2).sumOf { t[it] * dir[it] }.coerceIn(-1.0, 1.0))
     private fun guide(f: Frame, me: P2, dt: Float) {
         if (targetsAt == null) {
@@ -431,7 +453,7 @@ class ArCaptureActivity : ComponentActivity(), GLSurfaceView.Renderer {
             targetCount = targets.size; targetsAt = eye.copyOf(); buzz(40); go(Step.PHOTOS); return
         }
         val t = nearest() ?: return; val steady = turnSpeed < 0.25 && moveSpeed < 0.25; val on = angleTo(t) < Math.toRadians(6.0)
-        setTip(if (on && !steady) "Ne bougez plus…" else "Amenez le viseur sur un point orange, vous pouvez bouger. ${targetCount - targets.size}/$targetCount photos.")
+        setTip(if (on && !steady) "Ne bougez plus…" else if (t[1] > 0.3) "Vues hautes : montez lentement, en gardant le haut du mur dans l’image. ${targetCount - targets.size}/$targetCount photos." else "Amenez le viseur sur un point orange, vous pouvez bouger. ${targetCount - targets.size}/$targetCount photos.")
         hold = if (on && steady) hold + dt else 0f
         if (hold > 0.45f && shoot(f)) {
             hold = 0f; targets.remove(t)

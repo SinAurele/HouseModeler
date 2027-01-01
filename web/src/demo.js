@@ -57,7 +57,8 @@ export async function demoCapture(progress = () => {}) {
   r.setPixelRatio(1); r.setSize(W, H, false);
   const cam = new THREE.PerspectiveCamera(vfov, W / H, 0.05, 40), f = H / 2 / Math.tan((vfov * Math.PI) / 360), hfov = (Math.atan(W / 2 / f) * 360) / Math.PI;
   const zt = new THREE.WebGLRenderTarget(dw, dh, { type: THREE.FloatType }), zm = new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'varying float z; void main(){ vec4 p = modelViewMatrix * vec4(position, 1.0); z = -p.z; gl_Position = projectionMatrix * p; }', fragmentShader: 'varying float z; void main(){ gl_FragColor = vec4(z, 0.0, 0.0, 1.0); }' });
-  const files = [], rooms = [], targets = photoTargets(hfov, vfov), total = DEMO.length * targets.length;
+  const files = [], rooms = [], targets = photoTargets(hfov, vfov).filter((t) => t.pitch < 80), // comme l'application : jamais à la verticale vers le plafond
+     total = DEMO.length * targets.length;
   let n = 0;
   const aim = (p, t) => { cam.position.set(...p); cam.rotation.set((t.pitch * Math.PI) / 180, (t.yaw * Math.PI) / 180, 0, 'YXZ'); cam.updateMatrixWorld(); };
   const pose = (w, h) => ({ id: newId(), w, h, fx: (f * w) / W, fy: (f * h) / H, cx: w / 2, cy: h / 2, p: cam.position.toArray(), q: cam.quaternion.toArray() });
